@@ -1,0 +1,552 @@
+import { setTimeout as delay } from "node:timers/promises";
+import { buildSync } from "esbuild";
+import { fileURLToPath } from "node:url";
+import { initialise, mergeDocument, documentStream } from "./documents.mjs";
+import { createServer } from "node:http";
+import { readFileSync, mkdirSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { homedir } from "node:os";
+import { randomUUID as uid } from "node:crypto";
+import { samples } from "./samples.mjs";
+import { design, context } from "./agent.mjs";
+const editorBundle = buildSync({
+  entryPoints: [fileURLToPath(new URL("./rich.js", import.meta.url))],
+  bundle: true,
+  tsconfigRaw: {},
+  format: "esm",
+  minify: true,
+  write: false,
+}).outputFiles[0].contents;
+let port = Number(process.env.PORT || 4681);
+const dir = process.env.STUDIO_DIR || homedir() + "/.forma-canvas";
+mkdirSync(dir, { recursive: true });
+const db = new DatabaseSync(dir + "/studio.sqlite");
+db.exec("CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,data TEXT)");
+const projects = new Map(
+  db
+    .prepare("SELECT data FROM projects")
+    .all()
+    .map((row) => {
+      const p = JSON.parse(row.data);
+      return [p.id, p];
+    }),
+);
+const clients = new Set();
+function broadcast(update) {
+  for (const client of clients)
+    client.write("data: " + JSON.stringify(update) + "\n\n");
+}
+function persist(p) {
+  p.time = Date.now();
+  db.prepare("INSERT OR REPLACE INTO projects VALUES (?,?)").run(
+    p.id,
+    JSON.stringify(p),
+  );
+  projects.set(p.id, p);
+}
+function save(p) {
+  persist(p);
+  broadcast({ project: p });
+  return p;
+}
+function create(name, items = [], example = false) {
+  return save({ name, id: uid(), items, example, repo: "" });
+}
+if (!projects.size)
+  for (const [name, html] of samples.reverse())
+    create(name, [{ id: uid(), kind: "pane", name, html, x: 0, y: 0 }], true);
+function failed(p, item, message) {
+  p.busy = false;
+  p.error = message;
+  delete p.planning;
+  if (item) {
+    delete item.progress;
+    if (!item.html && !item.state) item.failure = message;
+  }
+}
+for (const p of projects.values()) {
+  if (p.items.some((i) => i.kind === "doc" && !i.state)) {
+    p.items.forEach(initialise);
+    persist(p);
+  }
+  if (p.busy) {
+    failed(
+      p,
+      p.items.find((i) => i.progress),
+      "Generation interrupted. Please retry.",
+    );
+    save(p);
+  }
+}
+function begin(p, b) {
+  if (p.busy) throw Error("A generation is already running");
+  const retry = p.items.find((i) => i.failure && i.id === b.retry);
+  const prompt = retry?.prompt || b.prompt;
+  if (typeof prompt !== "string" || !prompt.trim())
+    throw Error("Enter a prompt");
+  const selected = retry ? retry.source : b.selected;
+  const chosen = p.items.find((i) => i.id === selected);
+  const source = chosen?.target?.split(" ")[0] || selected;
+  const output =
+    retry?.output || (["doc", "pane"].includes(b.output) ? b.output : "auto");
+  const candidates = p.items
+    .filter((i) => i.html || i.state)
+    .reverse()
+    .sort((a, b) => Number(b.id === source) - Number(a.id === source));
+  // Only complete sources are eligible for replacement. Bound the total context
+  // sent to Codex and prioritise the selected artefact.
+  let budget = 140000;
+  const snapshots = [];
+  for (const i of candidates) {
+    const content = i.html || i.text || "";
+    const cost = JSON.stringify(content).length + 240;
+    if (cost > budget) continue;
+    budget -= cost;
+    snapshots.push({ ...i });
+  }
+  const draft = retry || {
+    id: uid(),
+    kind: "pane",
+    prompt,
+    source,
+    output,
+    name: prompt.slice(0, 64),
+    x: Math.max(
+      0,
+      ...candidates.map((i) => i.x + (i.kind === "doc" ? 880 : 1080)),
+    ),
+    y: candidates[0]?.y || 0,
+  };
+  const progress = {
+    started: Date.now(),
+    stage: p.repo ? "Reading GitHub files" : "Connecting to Codex",
+    chars: 0,
+    owner: b.session,
+  };
+  delete draft.failure;
+  if (!snapshots.length || retry) {
+    if (!retry) p.items.push(draft);
+    draft.progress = progress;
+  } else p.planning = progress;
+  Object.assign(p, { busy: true, error: "", prompt, runRepo: p.repo });
+  save(p);
+  void run(p, draft, snapshots, source, progress);
+  return p;
+}
+async function run(p, draft, snapshots, source, status) {
+  let item,
+    base,
+    writer,
+    latest,
+    clock,
+    failure,
+    sent = 0,
+    displayed = 0;
+  function destination(result) {
+    if (item) return;
+    base = result.ref === null ? null : snapshots[result.ref - 1];
+    if (result.ref !== null && (!base || base.kind !== result.kind))
+      throw Error("Invalid edit target");
+    if (base) {
+      item = p.items.find((i) => i.id === base.id);
+      if (!item) throw Error("The selected artefact was removed");
+      if (item.html !== base.html) {
+        item = null;
+        throw Error("The design changed. Please retry.");
+      }
+      p.items = p.items.filter((i) => i !== draft);
+    } else {
+      item = draft;
+      if (!p.items.includes(item)) p.items.push(item);
+      if (result.kind === "doc") {
+        item.kind = "doc";
+        item.text = "";
+        initialise(item);
+      }
+    }
+    delete p.planning;
+    status.editing = !!base;
+    status.routed = true;
+    item.progress = status;
+    if (item.kind === "doc") {
+      writer = documentStream(base || item, (update) => {
+        mergeDocument(item, update);
+        broadcast({
+          action: "document",
+          id: p.id,
+          key: item.id,
+          update,
+          text: item.text,
+          agent: true,
+        });
+      });
+    }
+    save(p);
+  }
+  function advance(minimum = 0) {
+    if (!latest || failure) return;
+    try {
+      destination(latest);
+      const content = latest.content;
+      if (!writer) {
+        // CSS and metadata aren't visible until the body starts.
+        const body = content.match(/<body[^>]*>/i);
+        if (!body) return;
+        displayed = Math.max(displayed, body.index + body[0].length);
+      }
+      const remaining = content.length - displayed;
+      if (remaining <= 0) return;
+      const step = Math.max(
+        minimum,
+        writer ? 1 : 40,
+        Math.ceil(remaining / (writer ? 14 : 5)),
+      );
+      displayed += Math.min(step, remaining);
+      if (writer) {
+        if (
+          !base &&
+          content.slice(0, displayed).includes("\n") &&
+          item.name === draft.prompt.slice(0, 64)
+        ) {
+          item.name = content.split("\n")[0].slice(2, 122).trim();
+          save(p);
+        }
+        writer.write(content.slice(0, displayed));
+      } else status.preview = content.slice(0, displayed);
+      if (Date.now() - sent >= 100 || displayed === content.length) {
+        sent = Date.now();
+        broadcast({
+          action: "progress",
+          id: p.id,
+          key: item.id,
+          progress: status,
+        });
+      }
+    } catch (error) {
+      failure = error;
+    }
+  }
+  function progress(stage, chars = 0, partial) {
+    if (chars < status.chars || failure) return;
+    if (stage === "Drawing illustration" && stage !== status.stage && item) {
+      broadcast({
+        action: "progress",
+        id: p.id,
+        key: item.id,
+        progress: { ...status, stage, chars },
+      });
+    }
+    Object.assign(status, { stage, chars });
+    if (partial) {
+      latest = partial;
+      if (!clock) {
+        advance();
+        clock = setInterval(advance, writer ? 32 : 50);
+      }
+    } else
+      broadcast({
+        action: "progress",
+        id: p.id,
+        key: draft.progress ? draft.id : null,
+        progress: status,
+      });
+  }
+  try {
+    const repo = p.repo ? await context(p.repo, draft.prompt) : null;
+    progress("Connecting to Codex");
+    const result = await design(
+      {
+        prompt: draft.prompt,
+        output: draft.output,
+        project: p.name,
+        assets: (p.assets || []).map((a) => a.name),
+        selected: source,
+        artefacts: snapshots.map(({ kind, id, name, text, html }, idx) => ({
+          ref: idx + 1,
+          id,
+          kind,
+          name,
+          content: html || text,
+        })),
+        notes: p.items.filter((i) => i.kind === "text" || i.kind === "comment"),
+        repo,
+      },
+      progress,
+    );
+    if (failure) throw failure;
+    destination(result);
+    if (result.kind !== item.kind || (latest && result.ref !== latest.ref))
+      throw Error("Codex changed the target. Please retry.");
+    // A hosted transport may coalesce the last few chunks into the final
+    // response. Drain any outstanding text at a bounded pace before committing.
+    clearInterval(clock);
+    latest = result;
+    const frames = writer ? 56 : 16;
+    for (let n = frames; n > 0 && displayed < result.content.length; n--) {
+      advance(Math.ceil((result.content.length - displayed) / n));
+      if (failure) throw failure;
+      if (!writer && !status.preview) break;
+      if (displayed < result.content.length) await delay(writer ? 32 : 48);
+    }
+    if (writer) {
+      writer.write(result.content, true);
+      if (!base || item.name === base.name)
+        item.name = result.content
+          .split("\n", 1)[0]
+          .slice(2)
+          .trim()
+          .slice(0, 120);
+    } else {
+      if (base && item.html !== base.html)
+        throw Error(
+          "Someone edited the design. Their edits were kept. Please retry.",
+        );
+      item.html = result.content;
+      if (!base)
+        item.name = item.html.match(/<title>(.*?)<\/title>/i)?.[1] || item.name;
+    }
+    for (const asset of result.assets || []) {
+      p.assets ??= [];
+      if (p.assets.length < 40 && !p.assets.some((a) => a.name === asset.name))
+        p.assets.push(asset);
+    }
+    delete item.progress;
+    if (repo && p.repo === p.runRepo) {
+      p.sha = repo.sha;
+      p.files = repo.files.map((f) => f.path);
+    }
+  } catch (e) {
+    writer?.rollback();
+    if (item === draft && item.kind === "doc" && !item.text.trim()) {
+      item.kind = "pane";
+      delete item.state;
+      delete item.text;
+    }
+    const target = item || p.items.find((i) => i === draft);
+    failed(p, target, e.message.slice(0, 450));
+  } finally {
+    clearInterval(clock);
+    delete p.planning;
+    p.busy = false;
+    save(p);
+  }
+}
+// Retain the original object briefly so undo keeps IDs, anchors and stacking order.
+// Only the deleting client receives the undo handle, never the project stream.
+const removals = new Map();
+const order = new WeakMap();
+let sequence = 0;
+function removeItem(project, key) {
+  const item = project.items.find((i) => i.id === key);
+  if (!item) throw Error("Item was already removed");
+  if (item.progress) throw Error("Generation in progress");
+  for (const current of project.items)
+    if (!order.has(current)) order.set(current, sequence++);
+  project.items = project.items.filter((i) => i !== item);
+  save(project);
+  const undo = uid();
+  const duration = 10000;
+  // Allow the last click before the countdown ends to make the round trip.
+  const timer = setTimeout(() => removals.delete(undo), duration + 2000);
+  removals.set(undo, { project, item, timer });
+  return { undo, duration };
+}
+function restoreItem(project, undo) {
+  const record = removals.get(undo);
+  if (!record || record.project !== project)
+    throw Error("Undo is no longer available");
+  const { item, timer } = record;
+  const index = project.items.findIndex(
+    (i) => !order.has(i) || order.get(i) > order.get(item),
+  );
+  project.items.splice(index < 0 ? project.items.length : index, 0, item);
+  clearTimeout(timer);
+  removals.delete(undo);
+}
+async function mutate(b) {
+  if (b.action === "verify") {
+    const { sha } = await context(b.repo);
+    return { sha };
+  }
+  if (b.action === "create") return create(b.name);
+  const p = projects.get(b.id);
+  if (!p) throw Error("Project unavailable");
+  switch (b.action) {
+    case "awareness":
+    case "document": {
+      const item = p.items.find((i) => i.id === b.key && i.kind === "doc");
+      if (!item) throw Error("Document no longer exists");
+      if (
+        typeof b.update !== "string" ||
+        b.update.length > (b.action === "awareness" ? 4096 : 500000)
+      )
+        throw Error("Invalid update");
+      if (b.action === "document") {
+        mergeDocument(item, b.update);
+        persist(p);
+      }
+      broadcast({
+        action: b.action,
+        id: p.id,
+        key: item.id,
+        update: b.update,
+        text: b.action === "document" ? item.text : undefined,
+      });
+      return;
+    }
+    case "cursor":
+      broadcast({
+        action: "cursor",
+        id: p.id,
+        session: b.session,
+        user: b.user,
+        ...(typeof b.anchor === "string" &&
+        b.anchor.length <= 500 &&
+        typeof b.target === "string" &&
+        b.target.length <= 40
+          ? { anchor: b.anchor, target: b.target }
+          : {}),
+        x: b.x,
+        y: b.y,
+      });
+      return;
+    case "connect": {
+      const info = b.repo ? await context(b.repo) : null;
+      p.repo = b.repo;
+      p.sha = info?.sha;
+      p.files = info?.files.map((f) => f.path);
+      break;
+    }
+    case "rename":
+      p.name = b.name;
+      break;
+    case "generate":
+      return begin(p, b);
+    case "remove":
+      return removeItem(p, b.key);
+    case "restore":
+      restoreItem(p, b.undo);
+      break;
+    case "add":
+      const added = { ...b.item, id: uid() };
+      if (added.kind === "doc") {
+        added.state = p.items.find(
+          (i) => i.kind === "doc" && i.id === b.copyOf,
+        )?.state;
+        initialise(added);
+      }
+      p.items.push(added);
+      break;
+    case "edit": {
+      const item = p.items.find((i) => i.id === b.key);
+      if (!item) throw Error("Item was removed");
+      if (
+        (b.previousName !== undefined && item.name !== b.previousName) ||
+        (b.previous !== undefined &&
+          b.previous !== (item.kind === "doc" ? item.text : item.html))
+      )
+        throw Error(
+          "Someone edited this item. Copy your draft before reopening it.",
+        );
+      if (
+        (item.kind === "pane" || item.kind === "doc") &&
+        Number.isFinite(b.patch.x) &&
+        Number.isFinite(b.patch.y)
+      ) {
+        for (const note of p.items)
+          if (note.target?.startsWith(item.id)) {
+            note.x += b.patch.x - item.x;
+            note.y += b.patch.y - item.y;
+          }
+      }
+      Object.assign(item, b.patch);
+      if (item.kind === "doc" && b.patch.text !== undefined) {
+        delete item.state;
+        initialise(item);
+      }
+      break;
+    }
+    default:
+      throw Error("Unknown action");
+  }
+  return save(p);
+}
+const assets = {
+  "/": "text/html",
+  "/app.js": "text/javascript",
+  "/style.css": "text/css",
+  "/icons.svg": "image/svg+xml",
+  "/dm.woff2": "font/woff2",
+};
+createServer(async (req, res) => {
+  try {
+    const host = req.headers.host;
+    if (
+      !["localhost:" + port, "127.0.0.1:" + port].includes(host) ||
+      (req.headers.origin && req.headers.origin !== "http://" + host)
+    )
+      throw Error("Local requests only");
+    res.setHeader("X-Frame-Options", "DENY");
+    res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+    if (req.url === "/rich.js") {
+      res.setHeader("Content-Type", "text/javascript");
+      res.end(editorBundle);
+      return;
+    }
+    if (req.url === "/quill.css") {
+      res.setHeader("Content-Type", "text/css");
+      res.end(
+        readFileSync(
+          new URL("./node_modules/quill/dist/quill.core.css", import.meta.url),
+        ),
+      );
+      return;
+    }
+    if (req.url === "/events") {
+      res.writeHead(200, {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache",
+      });
+      clients.add(res);
+      res.on("close", () => clients.delete(res));
+      res.write(
+        "data: " + JSON.stringify({ all: [...projects.values()] }) + "\n\n",
+      );
+      return;
+    }
+    if (
+      req.url === "/api" &&
+      req.method === "POST" &&
+      req.headers["content-type"] === "application/json"
+    ) {
+      let raw = "";
+      req.setEncoding("utf8");
+      for await (const chunk of req) {
+        raw += chunk;
+        if (raw.length > 2000000) throw Error("Input too long");
+      }
+      const result = await mutate(JSON.parse(raw));
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify(result || {}));
+      return;
+    }
+    if (!Object.hasOwn(assets, req.url)) {
+      res.writeHead(404).end();
+      return;
+    }
+    res.setHeader("Content-Type", assets[req.url] + "; charset=utf-8");
+    res.end(
+      readFileSync(
+        new URL(
+          "./public" + (req.url === "/" ? "/index.html" : req.url),
+          import.meta.url,
+        ),
+      ),
+    );
+  } catch (e) {
+    res.writeHead(400).end(e.message);
+  }
+}).listen(port, "127.0.0.1", function () {
+  port = this.address().port;
+  console.log("Studio running at http://localhost:" + port);
+});

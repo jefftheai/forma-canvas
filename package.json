@@ -1,0 +1,22 @@
+{
+  "name": "forma-studio",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test server.test.mjs"
+  },
+  "dependencies": {
+    "esbuild": "0.28.2",
+    "markdown-it": "15.0.3",
+    "quill": "2.0.3",
+    "quill-cursors": "4.3.0",
+    "quill-delta": "5.1.0",
+    "y-protocols": "1.0.7",
+    "y-quill": "1.0.0",
+    "yjs": "13.6.33"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.0"
+  }
+}

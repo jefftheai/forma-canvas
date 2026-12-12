@@ -1,0 +1,22 @@
+const shell = (style, body, js) =>
+  `<!doctype html><html><head><style>*{box-sizing:border-box}body{margin:0;font:18px Arial;color:#21252c;padding:52px;background:white}h1{font-size:38px;letter-spacing:-1.6px}button{font:inherit;border:0;border-radius:10px;padding:12px 20px;cursor:pointer}small{color:#727583}header{display:flex;align-items:center;justify-content:space-between}${style}</style></head><body>${body}<script>${js}</script></body></html>`;
+const chart = shell(
+  "body{background:#151719;color:white}button{background:#303236;color:white}section{display:flex;gap:94px;margin:36px 0}b{display:block;font-size:40px;margin-top:12px}small{color:#aaaeb2}i{color:#95dfb2;font:16px Arial}svg{background:repeating-linear-gradient(#303238 0 1px,transparent 1px 65px)}",
+  `<header><h1>Usage overview</h1><button onclick="change(this)">Last 7 days ▾</button></header><section><div><small>Workflow runs</small><b id="runs">24,892 <i>↗ 18%</i></b></div><div><small>Success rate</small><b>99.8%</b></div><div><small>Avg. duration</small><b>1.24s</b></div></section><svg width="896" height="270"><defs><linearGradient id="g" x2="0" y2="1"><stop stop-color="#aa91ff" stop-opacity=".5"/><stop offset="1" stop-color="#aa91ff" stop-opacity="0"/></linearGradient></defs><path id="line" stroke="#b09aff" stroke-width="5" fill="url(#g)"/></svg><header id="dates"></header>`,
+  `let month=true;function change(el){month=!month;el.textContent=month?'Last 30 days ▾':'Last 7 days ▾';runs.innerHTML=month?'98,301 <i>↗ 12%</i>':'24,892 <i>↗ 18%</i>';dates.innerHTML=(month?['1','5','10','15','20','25','30']:['Mon','Tue','Wed','Thu','Fri','Sat','Sun']).map(d=>'<small>'+d+'</small>').join('');line.setAttribute('d','M-5 270 '+Array.from({length:92},(_,i)=>'L'+i*10+' '+(190-i*1.55+32*Math.sin(i/(month?4:3))+12*Math.sin(i*1.75)+9*Math.cos(i*.8))).join(' ')+' L905 270')}change(document.querySelector('button'))`,
+);
+const flow = shell(
+  "body{background:radial-gradient(#b8c2bd 1px,transparent 1px) 0 0/19px 19px,#eef4f1}main{display:grid;grid-template-columns:repeat(3,240px);gap:45px 80px;margin-top:45px;align-items:center}button{background:white;border:2px solid #becdc7;padding:26px 8px;box-shadow:0 6px 12px #16392a09;font-size:22px}button:nth-child(2){background:#174739;color:white}button:hover{outline:3px solid #6fbc99}div{display:grid;gap:30px}svg{position:absolute;top:185px;left:52px;z-index:-1}p{margin-top:42px}",
+  `<h1>Event pipeline</h1><svg width="896" height="350"><path d="M215 44 Q280 44 280 100 T330 154 M215 154H660 M215 264 Q280 264 280 210 T330 154 M550 154 Q600 154 600 100 T660 44 M550 154 Q600 154 600 210 T660 264" fill="none" stroke="#70948a" stroke-width="3"/></svg><main><div><button>◇　Webhooks</button><button>⚡　Triggers</button><button>◷　Schedules</button></div><button>⌘　Event bus</button><div><button>▤　Workers</button><button>◎　Analytics</button><button>≡　Audit log</button></div></main><p>Select a service to explore its responsibilities.</p>`,
+  `document.querySelectorAll('button').forEach((b,i)=>b.onclick=()=>document.querySelector('p').textContent=['Validate incoming payloads','Match workflow conditions','Emit timed events','Route events to subscribers','Execute queued runs','Aggregate usage data','Record delivery outcomes'][i])`,
+);
+const kit = shell(
+  "body{background:#fff5ee;color:#4b2224}main{display:flex;gap:14px}main button{height:115px;flex:1}h2{font-size:85px;letter-spacing:-5px;margin:40px 0 8px}footer{display:flex;gap:15px;margin-top:45px}footer button{border-radius:40px;background:#a33241;color:white;padding:18px 34px}footer button+button{background:none;border:2px solid;color:inherit}",
+  `<header><h1>Foundations</h1><span>Design system　/　01</span></header><main>${["#61202e", "#b63c47", "#f47d65", "#ffc4a0", "#f4ddcb", "#45645a"].map((c) => `<button title="${c}" style="background:${c}"></button>`).join("")}</main><h2>Aa　Grotesk</h2>ABCDEFGHIJKLMNOPQRSTUVWXYZ　 0123456789<footer><button>Get started　↗</button><button>Reset palette</button></footer>`,
+  `const primary=document.querySelector('footer button');document.querySelectorAll('main button').forEach(b=>b.onclick=()=>primary.style.background=b.title);primary.onclick=()=>primary.textContent='Started ✓';primary.nextSibling.onclick=()=>{primary.style.background='';primary.textContent='Get started ↗'}`,
+);
+export const samples = [
+  ["Workflow analytics", chart],
+  ["Event architecture", flow],
+  ["Component library", kit],
+];
