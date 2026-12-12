@@ -33,7 +33,7 @@ const choices = [
 export function mountDocument(
   root,
   item,
-  { send, rename, person, comment, link, layout, assets, pointer },
+  { send, rename, person, comment, link, layout, assets, pointer, reference },
 ) {
   const doc = new Y.Doc();
   const body = doc.getText("body");
@@ -50,7 +50,9 @@ export function mountDocument(
     bar = paper.querySelector(".format"),
     menu = paper.querySelector(".blocks");
   title.value = item.name;
-  title.onfocus = () => title.select();
+  title.onfocus = () => {
+    if (!title.readOnly) title.select();
+  };
   title.onchange = () => {
     title.value = title.value.trim() || "Untitled document";
     if (title.value !== item.name) rename(title.value);
@@ -210,6 +212,66 @@ export function mountDocument(
   makeButton(bar, "Comment on selection", "Comment", () =>
     comment(blocks.selection() ?? quill.getSelection(true).index),
   );
+  function selectedPart() {
+    const selection = window.getSelection();
+    if (
+      selection?.isCollapsed ||
+      !sheet.contains(selection?.anchorNode) ||
+      !sheet.contains(selection?.focusNode)
+    )
+      return;
+    const quote = selection.toString().trim().slice(0, 2200);
+    if (!quote) return;
+    const start = quill.getSelection()?.index ?? blocks.selection();
+    return {
+      kind: "selection",
+      quote,
+      label: quote.slice(0, 56),
+      line:
+        start == null ? undefined : quill.getText(0, start).split("\n").length,
+    };
+  }
+  const actions = document.createElement("div");
+  actions.className = "selection-tools";
+  actions.hidden = true;
+  const chooseText = (edit) => {
+    const ref = selectedPart();
+    if (ref) reference(ref, edit);
+    actions.hidden = true;
+  };
+  makeButton(actions, "Edit selection with AI", "Edit with AI", () =>
+    chooseText(true),
+  );
+  makeButton(actions, "Add selection to prompt", "+ Context", () =>
+    chooseText(false),
+  );
+  paper.append(actions);
+  function showSelection() {
+    actions.hidden = true;
+    if (closed || !quill.isEnabled() || !selectedPart()) return;
+    const rect = window.getSelection().getRangeAt(0).getBoundingClientRect();
+    const box = paper.getBoundingClientRect(),
+      scale = box.width / paper.offsetWidth;
+    actions.hidden = false;
+    actions.style.left =
+      Math.max(
+        8,
+        Math.min(
+          paper.clientWidth - actions.offsetWidth - 8,
+          (rect.left - box.left) / scale,
+        ),
+      ) + "px";
+    actions.style.top =
+      Math.max(4, (rect.top - box.top) / scale - actions.offsetHeight - 6) +
+      "px";
+  }
+  sheet.addEventListener("pointerup", () =>
+    requestAnimationFrame(showSelection),
+  );
+  sheet.addEventListener("keyup", showSelection);
+  sheet.addEventListener("pointerdown", () => (actions.hidden = true));
+  sheet.addEventListener("focusout", () => (actions.hidden = true));
+  sheet.addEventListener("scroll", () => (actions.hidden = true));
   bar.append(status);
   let slash = -1,
     active = 0;
@@ -278,8 +340,7 @@ export function mountDocument(
   agent.hidden = true;
   quill.container.append(agent);
   let streaming = false,
-    follow = true,
-    lastRun,
+    follow = false,
     animation,
     destination,
     insertion,
@@ -362,6 +423,10 @@ export function mountDocument(
     );
   });
   quill.root.addEventListener("click", (e) => {
+    if (!quill.isEnabled()) {
+      e.preventDefault();
+      return;
+    }
     const sel = window.getSelection();
     if (!sel?.isCollapsed) return;
     const idx = quill.getSelection()?.index;
@@ -434,7 +499,86 @@ export function mountDocument(
       ),
     );
   }
+  function setEditing(on) {
+    if (!on && paper.contains(document.activeElement))
+      document.activeElement.blur();
+    title.readOnly = !on;
+    title.tabIndex = on ? 0 : -1;
+    quill.enable(on);
+    blocks.setEditing(on);
+    actions.hidden = menu.hidden = true;
+    bar.hidden = !on;
+    layout();
+  }
+  setEditing(false);
+  function rangeOf(node) {
+    if (!paper.contains(node)) return;
+    if (node.classList.contains("md-block")) return blocks.range(node);
+    const blot = Quill.find(node);
+    if (blot) {
+      const start = quill.getIndex(blot);
+      return [start, start + blot.length()];
+    }
+  }
   return {
+    setEditing,
+    block(target) {
+      const node = target.closest(
+        ".md-block,.ql-editor :is(p,h1,h2,h3,blockquote,li)",
+      );
+      if (!node || (!node.textContent.trim() && !node.matches(".md-block")))
+        return;
+      const range = rangeOf(node);
+      if (!range) return;
+      const [index, end] = range;
+      const quote = quill
+        .getText(index, end - index)
+        .trim()
+        .slice(0, 2200);
+      const label = node.querySelector("table")
+        ? "Table"
+        : node.querySelector("img")
+          ? "Image"
+          : node.querySelector("pre")
+            ? "Code"
+            : node.matches("h1,h2,h3")
+              ? "Heading"
+              : node.matches("li")
+                ? "List item"
+                : node.matches(".callout")
+                  ? "Callout"
+                  : "Text";
+      return {
+        node,
+        label,
+        detail: {
+          kind: "selection",
+          quote,
+          label: node.textContent.trim().slice(0, 56),
+          line: quill.getText(0, index).split("\n").length,
+        },
+      };
+    },
+    removeBlock(node) {
+      const range = rangeOf(node);
+      if (!range) return;
+      const [index, end] = range;
+      const origin = {};
+      const undo = new Y.UndoManager(body, {
+        trackedOrigins: new Set([origin]),
+      });
+      doc.transact(() => {
+        body.delete(index, Math.min(end, body.length) - index);
+        if (!body.length) body.insert(0, "\n");
+      }, origin);
+      const timeout = setTimeout(() => undo.destroy(), 10000);
+      return () => {
+        clearTimeout(timeout);
+        if (closed) throw Error("Document closed");
+        undo.undo();
+        undo.destroy();
+      };
+    },
     anchor,
     anchorAt,
     coords,
@@ -468,11 +612,13 @@ export function mountDocument(
     edit() {
       quill.focus({ preventScroll: true });
     },
+    follow(enabled) {
+      if (follow === enabled) return;
+      follow = enabled;
+      if (enabled) showAgent();
+      else cancelAnimationFrame(animation);
+    },
     update(state, agent = false) {
-      if (agent && root.item.progress?.started !== lastRun) {
-        lastRun = root.item.progress?.started;
-        follow = true;
-      }
       streaming = agent;
       try {
         Y.applyUpdate(doc, decode(state), "remote");

@@ -84,11 +84,35 @@ function begin(p, b) {
   const prompt = retry?.prompt || b.prompt;
   if (typeof prompt !== "string" || !prompt.trim())
     throw Error("Enter a prompt");
-  const selected = retry ? retry.source : b.selected;
+  const references = retry?.references ?? b.references ?? [];
+  if (
+    !Array.isArray(references) ||
+    references.length > 6 ||
+    JSON.stringify(references).length > 19000
+  )
+    throw Error("Choose up to six short references.");
+  const linked = references.map((ref) => {
+    const item = p.items.find((i) => i.id === ref?.id && (i.html || i.state));
+    if (!item)
+      throw Error("A reference was removed. Please update the prompt.");
+    if (
+      ref.kind &&
+      !(item.html
+        ? ref.kind === "element"
+        : ["selection", "section"].includes(ref.kind))
+    )
+      throw Error("Invalid reference type");
+    return item;
+  });
+  const intent = retry?.intent ?? b.intent;
+  if (intent && (!["edit", "variation"].includes(intent) || !linked.length))
+    throw Error("Select an artefact first.");
+  const selected = intent ? linked[0].id : retry ? retry.source : b.selected;
   const chosen = p.items.find((i) => i.id === selected);
   const source = chosen?.target?.split(" ")[0] || selected;
-  const output =
-    retry?.output || (["doc", "pane"].includes(b.output) ? b.output : "auto");
+  const output = intent
+    ? linked[0].kind
+    : retry?.output || (["doc", "pane"].includes(b.output) ? b.output : "auto");
   const candidates = p.items
     .filter((i) => i.html || i.state)
     .reverse()
@@ -96,11 +120,22 @@ function begin(p, b) {
   // Only complete sources are eligible for replacement. Bound the total context
   // sent to Codex and prioritise the selected artefact.
   let budget = 140000;
+  const priority = new Set(linked.map((i) => i.id));
+  candidates.sort(
+    (a, b) => Number(priority.has(b.id)) - Number(priority.has(a.id)),
+  );
+  budget -= JSON.stringify(references).length;
   const snapshots = [];
   for (const i of candidates) {
     const content = i.html || i.text || "";
     const cost = JSON.stringify(content).length + 240;
-    if (cost > budget) continue;
+    if (cost > budget) {
+      if (priority.has(i.id))
+        throw Error(
+          "The attached artefacts are too large together. Remove a reference or shorten the source.",
+        );
+      continue;
+    }
     budget -= cost;
     snapshots.push({ ...i });
   }
@@ -109,6 +144,8 @@ function begin(p, b) {
     kind: "pane",
     prompt,
     source,
+    intent,
+    references,
     output,
     name: prompt.slice(0, 64),
     x: Math.max(
@@ -147,6 +184,12 @@ async function run(p, draft, snapshots, source, status) {
     base = result.ref === null ? null : snapshots[result.ref - 1];
     if (result.ref !== null && (!base || base.kind !== result.kind))
       throw Error("Invalid edit target");
+    if (
+      draft.intent &&
+      (result.kind !== draft.output ||
+        (draft.intent === "edit" ? base?.id !== source : result.ref !== null))
+    )
+      throw Error("Codex chose a different destination. Please retry.");
     if (base) {
       item = p.items.find((i) => i.id === base.id);
       if (!item) throw Error("The selected artefact was removed");
@@ -261,6 +304,8 @@ async function run(p, draft, snapshots, source, status) {
         project: p.name,
         assets: (p.assets || []).map((a) => a.name),
         selected: source,
+        intent: draft.intent,
+        references: draft.references,
         artefacts: snapshots.map(({ kind, id, name, text, html }, idx) => ({
           ref: idx + 1,
           id,
@@ -391,6 +436,41 @@ async function mutate(b) {
         key: item.id,
         update: b.update,
         text: b.action === "document" ? item.text : undefined,
+      });
+      return;
+    }
+    case "view": {
+      const { x, y, z, session, user, seq, scrolls } = b;
+      if (
+        ![x, y, z].every(Number.isFinite) ||
+        z < 0.05 ||
+        z > 4.01 ||
+        !Number.isSafeInteger(seq) ||
+        typeof session !== "string" ||
+        !/^[a-f0-9-]{36}$/.test(session) ||
+        typeof user !== "string" ||
+        user.length > 80
+      )
+        throw Error("Invalid view");
+      const offsets = {};
+      for (const doc of p.items) {
+        const value = scrolls?.[doc.id];
+        if (doc.state && Number.isFinite(value) && value > 0)
+          offsets[doc.id] = value;
+      }
+      broadcast({
+        action: "view",
+        id: p.id,
+        x,
+        y,
+        z,
+        session,
+        user,
+        seq,
+        scrolls: offsets,
+        join: b.join === true,
+        leave: b.leave === true,
+        following: b.following === true,
       });
       return;
     }

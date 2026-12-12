@@ -230,10 +230,18 @@ export function liveBlocks(quill, assets, busy, layout, presence) {
     const range = fieldRange(raw, field);
     if (range) return [first + range[0], range[1]];
   }
+  let editing = false;
+  function enableField(el) {
+    el.contentEditable = editing
+      ? el.field.kind === "code"
+        ? "plaintext-only"
+        : "true"
+      : "false";
+  }
   function editable(v, el, field) {
     if (!el) return;
     el.field = field;
-    el.contentEditable = field.kind === "code" ? "plaintext-only" : "true";
+    enableField(el);
     el.setAttribute(
       "aria-label",
       field.kind === "cell"
@@ -367,6 +375,16 @@ export function liveBlocks(quill, assets, busy, layout, presence) {
   schedule();
   return {
     schedule,
+    setEditing(on) {
+      editing = on;
+      for (const v of views)
+        for (const el of v.box.querySelectorAll("[contenteditable]"))
+          enableField(el);
+    },
+    range(node) {
+      const v = views.find((view) => view.box === node);
+      return v && [v.start, v.end];
+    },
     paintPeers,
     insertTable() {
       const range = quill.getSelection(true);

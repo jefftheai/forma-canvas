@@ -341,6 +341,8 @@ test(
         );
         await page.goto(url + "/#" + id);
         const cell = page.locator("tbody td").nth(i);
+        await cell.click();
+        await page.click('.doc [title="Edit document"]');
         if (i === 2) {
           let drop = true;
           await page.route("**/api", (route) => {
@@ -403,5 +405,234 @@ test(
       await pages[0].locator("tbody td").allTextContents(),
       expected,
     );
+  },
+);
+
+test("explicit edits need a real target on this board and references cannot be silently dropped", async (t) => {
+  const { post } = await setup(t);
+  const { id } = await post({ action: "create", name: "Review" });
+  const {
+    items: [doc],
+  } = await post({
+    action: "add",
+    id,
+    item: { kind: "doc", name: "Scope", text: "A brief", x: 0, y: 0 },
+  });
+  const edit = {
+    action: "generate",
+    id,
+    prompt: "Change this",
+    intent: "edit",
+  };
+  await post(edit, 400);
+  await post({ ...edit, references: [{ id: "unknown" }] }, 400);
+  await post({ ...edit, references: [{ id: doc.id, kind: "element" }] }, 400);
+  await post({ ...edit, references: Array(7).fill({ id: doc.id }) }, 400);
+});
+
+test(
+  "documents stay on the canvas, explicit context travels with the prompt and following is optional",
+  {
+    skip:
+      !process.env.CHROMIUM_PATH && "Set CHROMIUM_PATH to run the browser test",
+  },
+  async (t) => {
+    const { chromium } = await import("playwright-core");
+    const { post, url } = await setup(t);
+    const { id } = await post({ action: "create", name: "Planning" });
+    const {
+      items: [doc],
+    } = await post({
+      action: "add",
+      id,
+      item: {
+        kind: "doc",
+        name: "Launch",
+        text: "## Scope\nLaunch in June\n\n" + "Milestone\n".repeat(50),
+        x: 0,
+        y: 0,
+      },
+    });
+    await post({
+      action: "add",
+      id,
+      item: {
+        kind: "pane",
+        name: "Report",
+        html: "<html><body><button>Continue</button></body></html>",
+        x: 1100,
+        y: 0,
+      },
+    });
+    const browser = await chromium.launch({
+      executablePath: process.env.CHROMIUM_PATH,
+    });
+    t.after(() => browser.close());
+    const [a, b] = await Promise.all(
+      [0, 1].map(async () => {
+        const page = await browser.newPage({ reducedMotion: "reduce" });
+        page.setDefaultTimeout(5000);
+        await page.goto(url + "/#" + id);
+        await page.waitForSelector(".doc");
+        return page;
+      }),
+    );
+    await a.locator(".doc").dblclick();
+    assert.ok(await a.locator("#zoom").isVisible());
+    assert.ok(await a.locator(".pane").isVisible());
+    await b.click("#peers button");
+    await a.click("#plus");
+    const zoom = await a.innerText("#fit");
+    await b.waitForFunction(
+      (z) => document.querySelector("#fit").textContent === z,
+      zoom,
+    );
+    await a.locator(".sheet").evaluate((sheet) => (sheet.scrollTop = 205));
+    await b.waitForFunction(
+      () => document.querySelector(".sheet").scrollTop > 200,
+    );
+    await b.click("#minus");
+    assert.equal(
+      await b.getAttribute("#peers button", "aria-pressed"),
+      "false",
+    );
+    await a.click('.doc [title="Edit with AI"]');
+    await a.fill("#prompt", "Improve @Report");
+    await a.keyboard.press("Enter");
+    assert.equal(await a.locator(".ref").count(), 2);
+    const request = a.waitForRequest(
+      (r) => r.url().endsWith("/api") && r.postDataJSON().action === "generate",
+    );
+    await a.click("#send");
+    const payload = (await request).postDataJSON();
+    assert.equal(payload.selected, doc.id);
+    assert.equal(payload.intent, "edit");
+    assert.equal(payload.references.length, 2);
+  },
+);
+
+test(
+  "selection targets inert design elements and document blocks, and empty drags select a group",
+  {
+    skip:
+      !process.env.CHROMIUM_PATH && "Set CHROMIUM_PATH to run the browser test",
+  },
+  async (t) => {
+    const { chromium } = await import("playwright-core");
+    const { post, url } = await setup(t);
+    const { id } = await post({ action: "create", name: "Selection" });
+    await post({
+      action: "add",
+      id,
+      item: {
+        kind: "doc",
+        name: "Release",
+        x: 1100,
+        y: 0,
+        text: "## Purpose\nKeep this.",
+      },
+    });
+    await post({
+      action: "add",
+      id,
+      item: {
+        kind: "pane",
+        name: "Review",
+        x: 0,
+        y: 0,
+        html: '<html><body><button id="submit" onclick="this.textContent=123">Submit</button><button>Cancel</button></body></html>',
+      },
+    });
+    const browser = await chromium.launch({
+      executablePath: process.env.CHROMIUM_PATH,
+    });
+    t.after(() => browser.close());
+    const page = await browser.newPage({
+      viewport: { width: 1440, height: 940 },
+      reducedMotion: "reduce",
+    });
+    page.setDefaultTimeout(5000);
+    await page.goto(url + "/#" + id);
+    const pane = page.locator(".pane"),
+      doc = page.locator(".doc");
+    const button = pane.frameLocator("iframe").locator("#submit");
+    const box = await button.boundingBox();
+    const x = box.x + box.width / 2,
+      y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.waitForSelector('#hoverBox[data-label="Button"]');
+    assert.equal(await pane.locator(".artefact-tools").isVisible(), false);
+    await page.mouse.click(x, y);
+    await page.click("#partAI");
+    assert.match(await page.innerText("#refs"), /Submit/);
+    assert.equal(await button.innerText(), "Submit");
+    await page.mouse.click(x, y);
+    await page.click("#partDelete");
+    await page.waitForFunction(
+      () => !document.querySelector("iframe").srcdoc.includes('id="submit"'),
+    );
+    await page.click("#undo-notices button");
+    await button.waitFor();
+    assert.equal(await page.locator("#refs button").count(), 0);
+    const toggle = pane.getByRole("switch", { name: "Interactive mode" });
+    const symbol = () => toggle.locator("use").getAttribute("href");
+    assert.equal(await toggle.textContent(), "");
+    assert.equal(await symbol(), "/icons.svg#mouse-pointer-click");
+    await toggle.click();
+    assert.equal(await toggle.getAttribute("aria-checked"), "true");
+    assert.equal(await symbol(), "/icons.svg#mouse-pointer-click");
+    await button.click();
+    assert.equal(await button.innerText(), "123");
+    await toggle.click();
+    assert.equal(await toggle.getAttribute("aria-checked"), "false");
+    assert.equal(await symbol(), "/icons.svg#mouse-pointer-click");
+    await toggle.click();
+
+    const heading = doc.locator("h2");
+    const editable = () =>
+      doc.locator(".ql-editor").getAttribute("contenteditable");
+    assert.equal(await editable(), "false");
+    await heading.hover();
+    await page.waitForSelector('#hoverBox[data-label="Heading"]');
+    await heading.click();
+    assert.equal(
+      await pane.evaluate((el) => el.classList.contains("live")),
+      false,
+    );
+    await page.click("#partDelete");
+    await heading.waitFor({ state: "detached" });
+    assert.match(await doc.innerText(), /Keep this/);
+    await page.click("#undo-notices button");
+    await heading.waitFor();
+    const pencil = doc.getByRole("switch", { name: "Edit document" });
+    assert.equal(await pencil.textContent(), "");
+    const pencilIcon = () => pencil.locator("use").getAttribute("href");
+    assert.equal(await pencilIcon(), "/icons.svg#pencil");
+    await pencil.click();
+    assert.equal(await pencil.getAttribute("aria-checked"), "true");
+    assert.equal(await pencilIcon(), "/icons.svg#pencil");
+    assert.equal(await pencil.textContent(), "");
+    assert.equal(await editable(), "true");
+    await heading.click();
+    await page.keyboard.press("End");
+    await page.keyboard.type("!");
+    assert.equal(await heading.innerText(), "Purpose!");
+    const camera = () => page.locator("#world").getAttribute("style");
+    const before = await camera();
+    const r = await pane.boundingBox(),
+      d = await doc.boundingBox();
+    await page.mouse.move(r.x - 15, r.y + 55);
+    await page.mouse.down();
+    await page.mouse.move(d.x + 30, d.y + 150, { steps: 5 });
+    await page.mouse.up();
+    assert.equal(await editable(), "false");
+    assert.equal(await page.locator(".chosen").count(), 2);
+    assert.equal(await camera(), before);
+    await page.click("#hand");
+    await page.mouse.move(r.x - 15, r.y + 55);
+    await page.mouse.down();
+    await page.mouse.move(r.x + 50, r.y + 55);
+    await page.mouse.up();
+    assert.notEqual(await camera(), before);
   },
 );

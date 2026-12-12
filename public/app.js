@@ -1,5 +1,5 @@
 import { mountDocument, mergeState } from "/rich.js";
-let focused, composing, layoutFrame;
+let composing, layoutFrame;
 const $ = (s) => document.querySelector(s),
   main = $("main"),
   dialog = $("dialog");
@@ -37,11 +37,13 @@ async function api(action, data = {}) {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ id: p?.id, action, ...data }),
-    keepalive: action === "document" && data.update.length < 50000,
+    keepalive:
+      (action === "view" && data.leave) ||
+      (action === "document" && data.update.length < 50000),
   });
   if (!res.ok) {
     const error = await res.text();
-    if (!["cursor", "awareness"].includes(action)) toast(error);
+    if (!["cursor", "awareness", "view"].includes(action)) toast(error);
     throw Error(error);
   }
   const result = await res.json();
@@ -68,6 +70,9 @@ async function removeItem(item, verb = "deleted") {
   }
   const { undo, duration } = receipt;
   if (!undo) return;
+  showUndo(item, verb, duration, () => api("restore", { id, undo }));
+}
+function showUndo(item, verb, duration, restore) {
   const notice = document.createElement("div");
   notice.innerHTML =
     '<span role="status"></span><time aria-hidden="true"></time><button>Undo</button>';
@@ -98,7 +103,7 @@ async function removeItem(item, verb = "deleted") {
     if (Date.now() >= deadline) return dismiss();
     btn.disabled = true;
     try {
-      await api("restore", { id, undo });
+      await restore();
       dismiss();
     } catch (error) {
       btn.disabled = false;
@@ -208,7 +213,9 @@ function wire() {
   profile();
   $("#repo").onclick = connect;
   const input = $("#prompt");
+  if (p) wireContext(input);
   input.onkeydown = (e) => {
+    if (p && contextKey(e)) return;
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       $("#send").click();
@@ -216,21 +223,26 @@ function wire() {
   };
   $("#send").onclick = async () => {
     const prompt = input.value.trim();
-    if (!prompt) return input.focus();
+    if (!prompt && intent !== "variation") return input.focus();
     const btn = $("#send");
     btn.disabled = true;
     try {
       if (p) {
+        const id = p.id;
         await Promise.all(
           [...document.querySelectorAll(".doc")].map((el) => el.rich.flush()),
         );
+        if (p?.id !== id) return;
         await api("generate", {
-          prompt,
-          selected,
-          output: $("#output").value,
+          prompt: prompt || "Create a distinct variation of this artefact.",
+          selected: intent ? refs[0].id : refs.length ? undefined : selected,
+          intent,
+          references: refs,
+          output: intent ? "auto" : $("#output").value,
           session,
         });
-        document.body.classList.remove("asking");
+        if (p?.id !== id) return;
+        clearContext();
         input.value = "";
       } else await create(prompt.slice(0, 50), prompt, $("#output").value);
     } finally {
@@ -304,7 +316,21 @@ const paneBridge = `<script>(() => {
   const style=document.createElement("style");
   style.textContent="*:hover:not(:has(:hover)){outline:2px solid #8661fa!important;cursor:crosshair!important}";
   window.addEventListener("message",e=>{
-    if(e.source!==parent||typeof e.data?.inspect!=="boolean")return;
+    if(e.source!==parent)return;
+    if(e.data?.action==="probe"){
+      const {x,y,request}=e.data;
+      let node=document.elementFromPoint(x,y);
+      if(node?.ownerSVGElement)node=node.ownerSVGElement;
+      if(!node || node===document.documentElement || node===document.body){
+        parent.postMessage({action:"hit",request},"*");return;
+      }
+      const path=[];
+      for(let n=node;n&&n!==document.body;n=n.parentElement)path.unshift(n.localName+":nth-child("+(Array.from(n.parentElement.children).indexOf(n)+1)+")");
+      const r=node.getBoundingClientRect();
+      parent.postMessage({action:"hit",request,selector:path.join(" > "),element:e.data.commit?node.outerHTML.slice(0,120000):"",tag:node.localName,x,y,rect:[r.x,r.y,r.width,r.height]},"*");
+      return;
+    }
+    if(typeof e.data?.inspect!=="boolean")return;
     inspecting=e.data.inspect;
     if(inspecting)document.head.append(style);else style.remove();
   });
@@ -315,7 +341,9 @@ const paneBridge = `<script>(() => {
   document.addEventListener("click",e=>{
     if(!inspecting)return;
     e.preventDefault();e.stopImmediatePropagation();
-    parent.postMessage({element:e.target.outerHTML,x:e.clientX,y:e.clientY},"*")
+    const path=[];
+    for(let n=e.target;n&&n!==document.body;n=n.parentElement)path.unshift(n.localName+":nth-child("+(Array.from(n.parentElement.children).indexOf(n)+1)+")");
+    parent.postMessage({element:e.target.outerHTML,selector:path.join(" > "),x:e.clientX,y:e.clientY},"*")
   },true);
   document.addEventListener("dblclick",e=>{
     if(!inspecting && !e.target.closest("button,a,input,select,textarea,[contenteditable]"))
@@ -397,12 +425,12 @@ function board() {
   lastZoom = null;
   selected = null;
   mode = "select";
-  main.innerHTML = `<div id="surface"><div id="world"></div></div>
+  main.innerHTML = `<div id="surface"><div id="world"></div><div id="marquee" hidden></div><div id="hoverBox" class="hit-box" hidden></div><div id="partBox" class="hit-box" hidden></div><div id="partActions" role="toolbar" aria-label="Selection actions" hidden>${button("partAI", "sparkles", "Edit selection with AI")}${button("partDelete", "trash-2", "Delete selection")}</div></div>
 <nav>${logo}<span>/</span><button id="title" title="Rename project"></button>${button("browse", "panel-left", "Project contents")}</nav>
-<div class="people">${button("share", "link", "Copy project link", true)}${avatar()}</div>
+<div class="people"><div id="peers"></div>${button("share", "link", "Copy project link", true)}${avatar()}</div>
 <aside>${tools.map((t) => button(...t)).join("")}<hr>${button("addItem", "plus", "Add artefact")}</aside>
 <div id="zoom">${button("minus", "minus", "Zoom out")}<button id="fit" title="Fit all"></button>${button("plus", "plus", "Zoom in")}</div>
-<div id="dock"><button id="locate" hidden></button><div id="status"></div>${composer()}</div>
+<div id="dock"><div id="runControls"><button id="locate" hidden></button><button id="followAgent" hidden></button></div><div id="status"></div>${composer()}</div>
 <section id="drawer" hidden></section><div id="menu" role="menu" hidden></div>`;
   $("#addItem").onclick = (e) => {
     const box = e.currentTarget.getBoundingClientRect();
@@ -411,6 +439,7 @@ function board() {
   $("#surface").addEventListener(
     "pointerdown",
     (e) => {
+      stopFollowing();
       if (mode !== "comment" || e.button !== 0 || space) return;
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -432,18 +461,28 @@ function board() {
   for (const [id] of tools) $("#" + id).onclick = () => tool(id);
   $("#minus").onclick = () => zoom(0.8);
   $("#plus").onclick = () => zoom(1.25);
-  $("#fit").onclick = () => fit();
+  $("#fit").onclick = () => {
+    stopFollowing();
+    fit(p.items, true);
+  };
   const surface = $("#surface");
   surface.onwheel = (e) => {
     if (composing) {
       e.preventDefault();
       return;
     }
-    if (focused) {
-      if (!e.target.closest(".paper")) e.preventDefault();
+    stopFollowing();
+    const sheet = e.target.closest(".sheet");
+    if (
+      mode !== "hand" &&
+      !space &&
+      sheet &&
+      sheet.scrollHeight > sheet.clientHeight &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      Math.abs(e.deltaY) > Math.abs(e.deltaX)
+    )
       return;
-    }
-    if (e.target.closest(".paper") && !e.ctrlKey && !e.metaKey) return;
     e.preventDefault();
     cancelPan();
     if (e.ctrlKey || e.metaKey || (!e.deltaX && Math.abs(e.deltaY) >= 50))
@@ -463,25 +502,42 @@ function board() {
       mode !== "select" ||
       space ||
       composing ||
-      focused ||
-      e.target.closest("button,input,textarea,.format,.blocks")
+      e.target.closest("button,input,.format,.editing .paper")
     )
       return;
     const item = e.target.closest("article")?.item;
-    if (item?.kind === "pane" || item?.kind === "doc") focusPane(item);
+    if (item) focusPane(item);
   };
   surface.onpointerdown = start;
   surface.onpointermove = move;
   surface.onpointerup = end;
-  surface.onpointercancel = () => (drag = null);
+  surface.onpointercancel = cancelDrag;
+  surface.onpointerleave = () => clearHover();
+  surface.addEventListener(
+    "scroll",
+    () => {
+      clearHover();
+      positionPart();
+    },
+    true,
+  );
+  $("#partAI").onclick = () => {
+    if (part) {
+      targetAI(part.el.item, "edit", part.detail);
+      clearPart();
+    }
+  };
+  $("#partDelete").onclick = deletePart;
   tool("select");
   sync();
   const active = p.items.find((i) => i.progress);
-  if (active) focusPane(active);
-  else fit();
+  fit();
+  startSharing();
   if (!p.items.length) $("#prompt").focus();
 }
 function exitLive() {
+  for (const doc of document.querySelectorAll(".doc.editing"))
+    editMode(doc, false);
   for (const el of document.querySelectorAll(".live,.inspecting")) {
     el.classList.remove("live");
     interactive(el, false);
@@ -489,6 +545,7 @@ function exitLive() {
 }
 function tool(id) {
   mode = id;
+  clearPart();
   if (id !== "select") exitLive();
   for (const [key] of tools)
     $("#" + key).className = id === key ? "active" : "";
@@ -521,6 +578,9 @@ function paint() {
   $("#surface").style.backgroundSize =
     24 * z * (z < 0.55 ? 2 : 1) + "px " + 24 * z * (z < 0.55 ? 2 : 1) + "px";
   $("#fit").textContent = Math.round(z * 100) + "%";
+  positionPart();
+  clearHover();
+  shareSoon();
 }
 // A pending duplicate must also yield to navigation before the server replies.
 let panFrame,
@@ -547,6 +607,7 @@ function panToCopy(copy, offset) {
   step(matchMedia("(prefers-reduced-motion: reduce)").matches ? 1 : 0);
 }
 function zoom(factor, x = innerWidth / 2, y = innerHeight / 2) {
+  stopFollowing();
   cancelPan();
   const pos = point(x, y),
     z = Math.min(4, Math.max(0.06, camera.z * factor));
@@ -564,7 +625,8 @@ function fit(items = p.items, animate = false) {
           (i) => i.y + (i.kind === "doc" ? 800 : i.kind === "pane" ? 660 : 100),
         ),
       ) - y;
-  const reserve = items.some((i) => i.progress) ? 48 : 0;
+  const reserve =
+    (items.some((i) => i.progress) ? 48 : 0) + (refs.length ? 34 : 0);
   const left = innerWidth > 850 ? $("#drawer").offsetWidth : 0;
   const available = innerWidth - left;
   const z = Math.max(
@@ -600,42 +662,95 @@ function note(kind, pos, target) {
   tool("select");
 }
 function start(e) {
-  if (composing) return;
-  if (focused && !e.target.closest(".doc,.comment,button")) {
-    leaveFocus();
-    return;
-  }
-  if (focused && e.target.closest(".doc")) return;
-  cancelPan();
-  if (e.button === 2 || e.target.closest("button,input,textarea")) return;
   if (
-    e.target.closest(".paper") &&
-    mode === "select" &&
-    !space &&
-    e.button === 0
-  ) {
-    selected = e.target.closest("article").id;
-    highlight();
+    composing ||
+    e.button === 2 ||
+    e.target.closest("#partActions,.artefact-tools")
+  )
     return;
-  }
+  cancelPan();
   const el = e.target.closest("article");
-  const item = p.items.find((i) => i.id === el?.id);
   const pan = space || mode === "hand" || e.button === 1;
+  if (!pan && e.target.closest(".editing .paper,button,input")) return;
   if (!pan && (mode === "comment" || mode === "text"))
-    return note(mode, point(e.clientX, e.clientY), item?.id);
-  if (!pan) {
-    selected = item?.id;
+    return note(mode, point(e.clientX, e.clientY), el?.id);
+  e.preventDefault();
+  if (!pan) document.activeElement?.blur();
+  clearPart();
+  const body = el?.matches(".pane,.doc") && !e.target.closest("header");
+  const base = { id: e.pointerId, x: e.clientX, y: e.clientY };
+  if (pan) drag = { ...base, origin: { ...camera } };
+  else if (!el) {
+    exitLive();
+    if (!e.shiftKey) {
+      selected = null;
+      group.clear();
+    } else if (selected) group.add(selected);
+    drag = { ...base, box: true, initial: new Set(group) };
     highlight();
+  } else {
+    if (!el.matches(".editing,.live,.inspecting")) exitLive();
+    if (e.shiftKey) {
+      if (selected) group.add(selected);
+      if (group.has(el.id)) group.delete(el.id);
+      else group.add(el.id);
+      selected = null;
+      highlight();
+      return;
+    }
+    if (body || !group.has(el.id)) group.clear();
+    selected = el.id;
+    highlight();
+    if (body) {
+      if (e.detail > 1 || el.item.progress) return;
+      pickAt(el, e, true);
+      return;
+    }
+    drag = {
+      ...base,
+      el,
+      item: el.item,
+      origin: { ...el.item },
+      others: [...group]
+        .filter((id) => id !== el.id)
+        .map((id) => document.getElementById(id))
+        .filter(Boolean)
+        .map((node) => ({ node, x: node.item.x, y: node.item.y })),
+    };
   }
-  drag = {
-    id: e.pointerId,
-    x: e.clientX,
-    y: e.clientY,
-    item: pan ? null : item,
-    el,
-    origin: { ...(pan || !item ? camera : item) },
-  };
-  (el ?? $("#surface")).setPointerCapture(e.pointerId);
+  (drag.el || $("#surface")).setPointerCapture(e.pointerId);
+}
+function cancelDrag() {
+  if (drag?.box) $("#marquee").hidden = true;
+  if (drag?.item) {
+    place(drag.el, drag.item);
+    for (const entry of drag.others) place(entry.node, entry);
+  }
+  drag = null;
+}
+function marquee(e) {
+  const x = Math.min(e.clientX, drag.x),
+    y = Math.min(e.clientY, drag.y);
+  const w = Math.abs(e.clientX - drag.x),
+    h = Math.abs(e.clientY - drag.y);
+  const box = $("#marquee");
+  box.hidden = false;
+  Object.assign(box.style, {
+    left: x + "px",
+    top: y + "px",
+    width: w + "px",
+    height: h + "px",
+  });
+  group = new Set(drag.initial);
+  for (const el of document.querySelectorAll(
+    "#world > article:not([hidden],.off-page)",
+  )) {
+    const r = el.getBoundingClientRect();
+    if (r.left < x + w && r.top < y + h && r.right > x && r.bottom > y)
+      group.add(el.id);
+  }
+  selected = null;
+  highlight();
 }
 let lastMove = 0;
 function move(e) {
@@ -653,7 +768,22 @@ function move(e) {
         : {}),
     }).catch(() => {});
   }
-  if (!drag || drag.id !== e.pointerId) return;
+  if (!drag) {
+    const el = e.target.closest("article.pane,article.doc");
+    if (
+      mode === "select" &&
+      !space &&
+      el &&
+      !el.item.progress &&
+      !el.matches(".live,.editing,.inspecting") &&
+      !e.target.closest("header,.artefact-tools")
+    )
+      pickAt(el, e, false);
+    else clearHover();
+    return;
+  }
+  if (drag.id !== e.pointerId) return;
+  if (drag.box) return marquee(e);
   const dx = e.clientX - drag.x,
     dy = e.clientY - drag.y;
   if (drag.item) {
@@ -662,6 +792,10 @@ function move(e) {
       y: drag.origin.y + dy / camera.z,
     };
     place(drag.el, drag.patch);
+    for (const entry of drag.others) {
+      entry.patch = { x: entry.x + dx / camera.z, y: entry.y + dy / camera.z };
+      place(entry.node, entry.patch);
+    }
   } else {
     camera.x = drag.origin.x + dx;
     camera.y = drag.origin.y + dy;
@@ -669,16 +803,41 @@ function move(e) {
   }
 }
 function end() {
-  if (drag?.patch) void edit(drag.item.id, drag.patch);
+  if (drag?.box) {
+    $("#marquee").hidden = true;
+    if (group.size === 1) {
+      selected = [...group][0];
+      group.clear();
+    }
+    highlight();
+  }
+  if (drag?.patch) {
+    void edit(drag.item.id, drag.patch);
+    for (const entry of drag.others) void edit(entry.node.id, entry.patch);
+  }
   drag = null;
 }
 function place(el, i) {
   el.style.transform = `translate(${i.x}px,${i.y}px)`;
 }
 function highlight() {
+  for (const el of document.querySelectorAll(
+    "article.editing,article.live,article.inspecting",
+  )) {
+    if (el.id === selected && group.size < 2) continue;
+    if (el.rich) editMode(el, false);
+    else interactive(el, false);
+  }
+  if (selected && !group.has(selected)) group.clear();
+  if (part && (part.el.id !== selected || !part.el.isConnected)) clearPart();
+  for (const id of group) if (!document.getElementById(id)) group.delete(id);
+  $("#world").classList.toggle("multiple", group.size > 1);
   document
     .querySelectorAll("article")
-    .forEach((el) => el.classList.toggle("chosen", el.id === selected));
+    .forEach((el) =>
+      el.classList.toggle("chosen", el.id === selected || group.has(el.id)),
+    );
+  if (refs.length) return;
   $("#prompt").placeholder = selected
     ? "Ask Codex about this selection…"
     : "Ask Codex to build or change something…";
@@ -697,8 +856,9 @@ function preview(item) {
 }
 function focusPane(item) {
   if (!item) return;
-  if (item.kind === "doc") return focusDocument(item);
-  leaveFocus();
+  stopFollowing();
+  clearPart();
+  group.clear();
   selected = item.id;
   fit([item], true);
   highlight();
@@ -894,23 +1054,31 @@ function renderItem(i) {
     );
     if (i.kind === "pane") {
       el.append(frame(paneBridge + i.html));
-      const toggle = action("play", "Interactive", () =>
+      const toggle = action("mouse-pointer-click", "Interact on canvas", () =>
         interactive(el, !el.classList.contains("live")),
       );
       toggle.className = "switch";
       toggle.setAttribute("role", "switch");
       toggle.setAttribute("aria-checked", "false");
-      toggle.innerHTML = "Interactive <i></i>";
+      toggle.setAttribute("aria-label", "Interactive mode");
       action("scan", "Inspect element", () => inspect(el));
       action("code-xml", "View code", () => editor(i));
     } else {
       const id = p.id;
+      const toggle = action("pencil", "Edit document", () =>
+        editMode(el, !el.classList.contains("editing")),
+      );
+      toggle.className = "switch";
+      toggle.setAttribute("role", "switch");
+      toggle.setAttribute("aria-checked", "false");
       el.rich = mountDocument(el, i, {
         send: (action, update) => api(action, { id, key: i.id, update }),
         rename: (name) =>
           api("edit", { id, key: i.id, patch: { name }, previousName: i.name }),
         person: () => ({ name: user, color: colour(session) }),
         layout: layoutComments,
+        reference: (detail, edit) =>
+          edit ? targetAI(el.item, "edit", detail) : attach(el.item, detail),
         assets: () => p?.assets || [],
         pointer: agentPointer,
         link: (name) => {
@@ -928,6 +1096,16 @@ function renderItem(i) {
         },
       });
     }
+    const ai = action("sparkles", "Edit with AI", () =>
+      targetAI(el.item, "edit"),
+    );
+    ai.className = "ai-action";
+
+    const variation = action("files", "Create variation", () =>
+      targetAI(el.item, "variation"),
+    );
+    variation.className = "ai-action";
+
     action(
       "maximize-2",
       i.kind === "doc" ? "Focus document" : "Focus pane",
@@ -937,6 +1115,12 @@ function renderItem(i) {
       const box = e.currentTarget.getBoundingClientRect();
       openMenu(box.right, box.bottom, i);
     });
+    const bar = document.createElement("div");
+    bar.className = "artefact-tools";
+    bar.setAttribute("role", "toolbar");
+    bar.setAttribute("aria-label", "Artefact actions");
+    bar.append(...header.querySelectorAll("button"));
+    header.append(bar);
     return el;
   } else {
     const content = document.createElement("div");
@@ -960,11 +1144,6 @@ function sync() {
   $("#title").textContent = p.name;
   $("#repo").innerHTML = icon("github") + escape(p.repo || "Connect GitHub");
   $("#send").disabled = !!p.busy;
-  if ($("#askDoc")) {
-    $("#askDoc").disabled = !!p.busy;
-    $("#askDoc").innerHTML =
-      icon("sparkles") + (p.busy ? "Working…" : "Ask Codex");
-  }
   const active = p.items.find((i) => i.progress);
   const locate = $("#locate");
   locate.hidden = !p.busy;
@@ -973,7 +1152,7 @@ function sync() {
       icon("sparkles") + "<span></span><time></time>" + icon("scan");
     locate.title = "Go to generating pane";
     locate.onclick = () => {
-      if (active && active.id !== focused?.id) focusPane(active);
+      if (active) focusPane(active);
     };
   }
   $("#status").textContent =
@@ -990,7 +1169,6 @@ function sync() {
   const world = $("#world");
   for (const el of world.querySelectorAll("article"))
     if (!p.items.some((i) => i.id === el.id)) {
-      if (focused?.id === el.id) leaveFocus();
       el.rich?.destroy();
       el.remove();
     }
@@ -1004,7 +1182,8 @@ function sync() {
       if (!i.progress) delete el.item.progress;
       Object.assign(el.item, i);
       el.rich.sync();
-      if (drag?.el !== el) place(el, i);
+      if (drag?.el !== el && !drag?.others?.some((entry) => entry.node === el))
+        place(el, i);
       previous = el;
       continue;
     }
@@ -1019,7 +1198,8 @@ function sync() {
     ) {
       if (!i.progress) delete el.item.progress;
       Object.assign(el.item, i);
-      if (drag?.el !== el) place(el, i);
+      if (drag?.el !== el && !drag?.others?.some((entry) => entry.node === el))
+        place(el, i);
       previous = el;
       continue;
     }
@@ -1030,7 +1210,6 @@ function sync() {
       place(next, drag.patch || i);
     } else place(next, i);
     if (el) {
-      if (focused?.id === el.id && i.kind !== "doc") leaveFocus();
       el.rich?.destroy();
       el.replaceWith(next);
     } else
@@ -1049,6 +1228,8 @@ function sync() {
         n.remove(),
       );
   }
+  syncFollowing(active);
+  renderContext();
   if ($("#drawer").dataset.contents) renderContents();
   if (selected && !p.items.some((i) => i.id === selected)) selected = null;
   highlight();
@@ -1056,8 +1237,12 @@ function sync() {
   updateProgress();
 }
 function route() {
+  clearPart();
+  group.clear();
+  endSharing();
+  refs = [];
+  intent = null;
   composing?.finish(true);
-  leaveFocus();
   document.querySelectorAll("article.doc").forEach((el) => el.rich.destroy());
   cancelPan();
   dialog.close();
@@ -1068,18 +1253,8 @@ function route() {
 }
 window.onhashchange = route;
 window.onkeydown = (e) => {
-  if (e.key === "Escape" && document.body.classList.contains("asking")) {
-    document.body.classList.remove("asking");
-    return;
-  }
-  if (
-    e.key === "Escape" &&
-    focused &&
-    !dialog.open &&
-    !composing &&
-    $("#menu").hidden
-  ) {
-    leaveFocus();
+  if (e.key === "Escape" && following) {
+    stopFollowing();
     return;
   }
   if (
@@ -1089,7 +1264,28 @@ window.onkeydown = (e) => {
     ["INPUT", "SELECT", "TEXTAREA"].includes(e.target.tagName)
   )
     return;
+  if (
+    (e.key === "Delete" || e.key === "Backspace") &&
+    !e.repeat &&
+    $("#drawer").hidden
+  ) {
+    if (part) {
+      e.preventDefault();
+      void deletePart();
+      return;
+    }
+    if (group.size) {
+      e.preventDefault();
+      for (const id of group) {
+        const el = document.getElementById(id);
+        if (el && !el.item.progress) void removeItem(el.item);
+      }
+      group.clear();
+      return;
+    }
+  }
   if (e.code === "Space") {
+    stopFollowing();
     space = true;
     e.preventDefault();
   }
@@ -1103,6 +1299,12 @@ window.onkeydown = (e) => {
       $("#dismiss").click();
       return;
     }
+    if (part) {
+      clearPart();
+      return;
+    }
+    cancelDrag();
+    group.clear();
     exitLive();
     selected = null;
     highlight();
@@ -1142,6 +1344,10 @@ events.onmessage = (e) => {
     if (p?.id === data.id) updateProgress();
     return;
   }
+  if (data.action === "view") {
+    receiveView(data);
+    return;
+  }
   if (data.action === "cursor") {
     if (
       data.id !== p?.id ||
@@ -1166,7 +1372,7 @@ events.onmessage = (e) => {
         el.hidden = top < 44 || top > doc.clientHeight;
         place(el, { x: doc.item.x + left, y: doc.item.y + top + 10 });
       } else {
-        el.hidden = !!focused;
+        el.hidden = false;
         place(el, data);
       }
       el.style.transform += " scale(var(--cursor-scale))";
@@ -1189,15 +1395,22 @@ events.onmessage = (e) => {
       active.progress.routed &&
       active.id !== routed &&
       active.progress.owner === session &&
+      !following &&
       !active.progress.editing &&
+      !document.activeElement.closest(".sheet") &&
       !composing &&
       !drag
     ) {
-      leaveFocus();
       selected = active.id;
       fit([active], true);
       highlight();
-    } else if (empty && active) focusPane(active);
+    } else if (
+      empty &&
+      active &&
+      active.progress.owner === session &&
+      !following
+    )
+      focusPane(active);
   } else if (!p) cards();
 };
 
@@ -1217,7 +1430,9 @@ function interactive(el, on) {
   const f = el.querySelector("iframe");
   f.inert = !on;
   el.classList.toggle("live", on);
-  el.querySelector(".switch").setAttribute("aria-checked", String(on));
+  const toggle = el.querySelector(".switch");
+  toggle.setAttribute("aria-checked", String(on));
+  toggle.title = on ? "Return to selection" : "Interact on canvas";
   if (on) {
     tool("select");
     selected = el.id;
@@ -1226,6 +1441,7 @@ function interactive(el, on) {
 }
 function stopInspection(el) {
   el.classList.remove("inspecting");
+  delete el.dataset.pick;
   const f = el.querySelector("iframe");
   f.contentWindow.postMessage({ inspect: false }, "*");
   f.inert = true;
@@ -1243,6 +1459,7 @@ function inspect(el) {
   toast("Click an element to inspect it. Press Esc to exit.");
 }
 window.addEventListener("message", (e) => {
+  if (e.data?.action === "hit") return receiveHit(e);
   if (["painted", "building"].includes(e.data?.action)) {
     const preview = [...document.querySelectorAll(".stream-frame")].find(
       (node) => node.contentWindow === e.source,
@@ -1263,12 +1480,7 @@ window.addEventListener("message", (e) => {
   const el = f.closest("article");
   const { element, x, y, action } = e.data || {};
   if (action === "escape") return interactive(el, false);
-  if (
-    action === "focus" &&
-    !focused &&
-    !composing &&
-    el.classList.contains("live")
-  )
+  if (action === "focus" && !composing && el.classList.contains("live"))
     return focusPane(el.item);
   if (!Number.isFinite(x) || !Number.isFinite(y)) return;
   const i = el.item;
@@ -1281,9 +1493,15 @@ window.addEventListener("message", (e) => {
     return openMenu(box.left + x * camera.z, box.top + y * camera.z, i);
   }
   if (typeof element === "string" && el.classList.contains("inspecting"))
-    editor(i, false, { element, x, y });
+    if (el.dataset.pick) {
+      stopInspection(el);
+      const ref = elementRef({ element, x, y, selector: e.data.selector });
+      if (intent || refs.length) attach(i, ref);
+      else targetAI(i, "edit", ref);
+    } else editor(i, false, { element, x, y, selector: e.data.selector });
 });
 function openMenu(x, y, i, adding = false) {
+  clearPart();
   const menu = $("#menu");
   menu.replaceChildren();
   menu.hidden = false;
@@ -1304,14 +1522,17 @@ function openMenu(x, y, i, adding = false) {
     selected = i.id;
     highlight();
     entry("maximize-2", "Focus", () => focusPane(i));
+    if (i.html || i.state) {
+      entry("sparkles", "Edit with AI", () => targetAI(i, "edit"));
+      entry("files", "Create variation", () => targetAI(i, "variation"));
+      entry("plus", "Add to prompt", () => attach(i));
+      divider();
+    }
     if (i.html) {
       const el = document.getElementById(i.id);
-      entry(
-        "play",
-        el.classList.contains("live")
-          ? "Stop interacting"
-          : "Interact on canvas",
-        () => interactive(el, !el.classList.contains("live")),
+      const toggle = el.querySelector(".switch");
+      entry("mouse-pointer-click", toggle.title, () =>
+        interactive(el, !el.classList.contains("live")),
       );
       entry("expand", "Open preview", () => preview(i));
       entry("scan", "Inspect element", () => inspect(el));
@@ -1321,10 +1542,12 @@ function openMenu(x, y, i, adding = false) {
       entry("download", "Download HTML", () => download(i, i.html));
     }
     if (i.kind === "doc") {
-      entry("pencil", "Edit document", () => {
-        if (focused?.id !== i.id) focusDocument(i);
-        document.getElementById(i.id).rich.edit();
-      });
+      const doc = document.getElementById(i.id);
+      entry(
+        "pencil",
+        doc.classList.contains("editing") ? "Stop editing" : "Edit document",
+        () => editMode(doc, !doc.classList.contains("editing")),
+      );
       entry("copy", "Copy Markdown", () => copy(i.text));
       entry("download", "Download Markdown", () => download(i, i.text));
     }
@@ -1476,7 +1699,6 @@ function newDocument(pos) {
   return newArtefact("doc", pos);
 }
 async function newArtefact(kind, pos) {
-  leaveFocus();
   if (!closeDrawer()) return;
   const x = Math.max(0, ...p.items.map((i) => i.x + widthOf(i) + 64));
   const item = { kind, x, y: 0, ...pos };
@@ -1496,8 +1718,7 @@ async function newArtefact(kind, pos) {
     sync();
   }
   focusPane(created);
-  if (kind === "doc") document.getElementById(created.id).rich.focus();
-  else {
+  if (kind === "pane") {
     $("#output").value = "pane";
     $("#prompt").placeholder = "Describe this design…";
     $("#prompt").focus();
@@ -1569,6 +1790,22 @@ function editor(item, editing = false, selection = null) {
   }
   $("#clip").onclick = () => copy(field.value);
   if (selection) {
+    const actions = document.createElement("div");
+    actions.className = "element-actions";
+    actions.innerHTML =
+      button("editElement", "sparkles", "Edit with AI", true) +
+      button("attachElement", "plus", "Add to prompt", true);
+    root.insertBefore(actions, view);
+    $("#editElement").onclick = () => {
+      closeDrawer();
+      stopInspection(document.getElementById(i.id));
+      targetAI(i, "edit", elementRef(selection));
+    };
+    $("#attachElement").onclick = () => {
+      closeDrawer();
+      stopInspection(document.getElementById(i.id));
+      attach(i, elementRef(selection));
+    };
     $("#annotate").onclick = () =>
       note(
         "comment",
@@ -1649,76 +1886,6 @@ function fly(to, done, duration = 310) {
   }
   frameAt(t0);
 }
-function focusDocument(i) {
-  if (focused?.id === i.id) return leaveFocus();
-  if (!closeDrawer()) return;
-  if (focused) leaveFocus();
-  const el = document.getElementById(i.id);
-  if (!el?.rich) return;
-  focused = { id: i.id, before: { ...camera } };
-  selected = i.id;
-  highlight();
-  tool("select");
-  document.body.classList.add("reading");
-  el.classList.add("reading-doc");
-  const exit = document.createElement("button");
-  exit.id = "exitDoc";
-  exit.innerHTML = icon("arrow-up-right") + "Back to canvas";
-  exit.onclick = () => leaveFocus();
-  main.append(exit);
-  const ask = document.createElement("button");
-  ask.id = "askDoc";
-  ask.innerHTML = icon("sparkles") + "Ask Codex";
-  ask.onclick = () => {
-    if (p.busy) return;
-    if (document.body.classList.toggle("asking")) {
-      selected = i.id;
-      highlight();
-      $("#prompt").focus();
-    }
-  };
-  main.append(ask);
-  sizeFocus(true);
-}
-function sizeFocus(animate = false) {
-  const el = document.getElementById(focused.id);
-  const z = innerWidth > 680 ? 0.96 : 0.9;
-  const w = Math.min(1050, (innerWidth - (innerWidth > 680 ? 152 : 24)) / z);
-  if (animate && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    el.animate(
-      [
-        { width: el.offsetWidth + "px", height: el.offsetHeight + "px" },
-        { width: w + "px", height: (innerHeight - 126) / z + "px" },
-      ],
-      { duration: focusDuration, easing: "ease-in-out" },
-    );
-  }
-  el.style.width = w + "px";
-  el.style.height = (innerHeight - 126) / z + "px";
-  fly(
-    { x: (innerWidth - w * z) / 2 - el.item.x * z, y: 105 - el.item.y * z, z },
-    layoutComments,
-    focusDuration,
-  );
-}
-function leaveFocus() {
-  if (!focused) return;
-  const el = document.getElementById(focused.id);
-  if (el) {
-    el.getAnimations().forEach((animation) => animation.cancel());
-    el.classList.remove("reading-doc");
-    el.style.width = "";
-    el.style.height = "";
-  }
-  document.body.classList.remove("reading", "asking");
-  $("#askDoc")?.remove();
-  $("#exitDoc")?.remove();
-  cancelPan();
-  camera = focused.before;
-  focused = null;
-  paint();
-  layoutComments();
-}
 function layoutComments() {
   cancelAnimationFrame(layoutFrame);
   layoutFrame = requestAnimationFrame(() => {
@@ -1726,13 +1893,14 @@ function layoutComments() {
       .querySelectorAll("#world > .cursor")
       .forEach((c) => c.position?.());
     if (!p) return;
+    if (part?.node) positionPart();
     for (const i of p.items) {
       if (i.kind !== "comment") continue;
       const el = document.getElementById(i.id);
       if (!el) continue;
       const doc = document.getElementById(i.target);
       el.classList.toggle("on-doc", !!doc?.rich);
-      let hidden = !!focused && focused.id !== i.target;
+      let hidden = false;
       if (doc?.rich && i.anchor) {
         const index = doc.rich.resolve(i.anchor);
         const { top } = doc.rich.coords(index);
@@ -1754,6 +1922,7 @@ function startComment(pos, target, anchor) {
       pos.x * camera.z + camera.x,
       pos.y * camera.z + camera.y,
     );
+  stopFollowing();
   const before = { ...camera },
     id = p.id;
   const z = Math.min(4, Math.max(1.35, camera.z * 1.35));
@@ -1824,9 +1993,620 @@ function startComment(pos, target, anchor) {
   fly({ x: x - pos.x * z, y: y - pos.y * z, z });
   input.focus({ preventScroll: true });
 }
-window.addEventListener("resize", () => {
-  if (focused) sizeFocus();
+window.addEventListener("pagehide", () => {
+  sendView(false, true);
+  document.querySelectorAll(".doc").forEach((el) => el.rich.flush());
 });
-window.addEventListener("pagehide", () =>
-  document.querySelectorAll(".doc").forEach((el) => el.rich.flush()),
-);
+
+// Explicit references belong to one prompt, independently of canvas selection.
+let refs = [],
+  intent = null,
+  mention,
+  choice = 0;
+function elementRef({ element, selector, x, y }) {
+  const tag = element.match(/^<([\w-]+)/)?.[1] || "Element";
+  return {
+    kind: "element",
+    label:
+      tag +
+      " · " +
+      element
+        .replace(/<[^>]+>/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 42),
+    quote: element.slice(0, 1800),
+    selector: String(selector || "").slice(-500),
+    x,
+    y,
+  };
+}
+function attach(item, detail = {}, action = null) {
+  stopFollowing();
+  const ref = { id: item.id, ...detail };
+  const same = (r) =>
+    r.id === item.id &&
+    (!action ? r.quote === ref.quote && r.selector === ref.selector : true);
+  if (action) {
+    intent = action;
+    refs = [ref, ...refs.filter((r) => !same(r))].slice(0, 6);
+    selected = item.id;
+    highlight();
+  } else if (!refs.some(same)) {
+    if (refs.length >= 6) return toast("You can attach up to six references.");
+    refs.push(ref);
+  }
+  hidePicker();
+  renderContext();
+  $("#prompt").focus({ preventScroll: true });
+}
+function targetAI(item, action, detail) {
+  attach(item, detail, action);
+}
+function clearContext() {
+  refs = [];
+  intent = null;
+  if ($("#refs")) {
+    renderContext();
+    highlight();
+  }
+}
+function renderContext() {
+  const row = $("#refs");
+  if (!row) return;
+  row.replaceChildren();
+  const output = $("#output");
+  output.hidden = !!intent;
+  $("#prompt").placeholder =
+    intent === "variation"
+      ? "What should change in this variation?"
+      : intent === "edit"
+        ? "What should Codex change?"
+        : refs.length
+          ? "Ask Codex about these references…"
+          : "Ask Codex to build or change something…";
+  refs.forEach((ref, k) => {
+    const item = p.items.find((i) => i.id === ref.id);
+    const name = item?.name || "Removed artefact";
+    const b = document.createElement("button");
+    b.className = "ref";
+    const label = ref.label || name;
+    const action =
+      !k && intent ? (intent === "edit" ? "Edit" : "Variation") : "";
+    b.title = "Remove " + name + (ref.label ? " · " + ref.label : "");
+    b.innerHTML =
+      (action ? "<b>" + action + "</b>" : "") +
+      icon(
+        ref.kind === "element"
+          ? "scan"
+          : item?.kind === "doc"
+            ? "file-text"
+            : "frame",
+      ) +
+      "<span>" +
+      escape(label) +
+      "</span>" +
+      icon("x");
+    b.onclick = () => {
+      refs.splice(k, 1);
+      if (!k) intent = null;
+      renderContext();
+      highlight();
+    };
+    row.append(b);
+  });
+}
+function wireContext(input) {
+  input.insertAdjacentHTML(
+    "beforebegin",
+    '<div id="picker" hidden></div><div id="refs"></div>',
+  );
+  $("#dock footer").insertAdjacentHTML(
+    "afterbegin",
+    button("attach", "plus", "Add context (@)"),
+  );
+  $("#attach").onclick = () =>
+    $("#picker").hidden ? showPicker("") : hidePicker();
+  input.oninput = () => {
+    const m = input.value
+      .slice(0, input.selectionStart)
+      .match(/(?:^|\s)@([^@\n]*)$/);
+    if (!m) return hidePicker();
+    showPicker(m[1], input.selectionStart - m[1].length - 1);
+  };
+}
+function hidePicker() {
+  mention = null;
+  if ($("#picker")) $("#picker").hidden = true;
+}
+function showPicker(filter, start) {
+  const picker = $("#picker");
+  const input = $("#prompt");
+  mention = start;
+  choice = 0;
+  picker.hidden = false;
+  picker.innerHTML = "<small>Add context</small>";
+  function option(glyph, label, fn) {
+    const b = document.createElement("button");
+    b.innerHTML = icon(glyph) + "<span>" + escape(label) + "</span>";
+    b.onmousedown = (e) => e.preventDefault();
+    b.onclick = () => {
+      if (mention != null)
+        input.setRangeText("", mention, input.selectionStart, "end");
+      hidePicker();
+      fn();
+    };
+    picker.append(b);
+  }
+  for (const i of p.items
+    .filter((i) => i.html || i.state)
+    .sort((a, b) => Number(b.id === selected) - Number(a.id === selected))) {
+    const matches = i.name.toLowerCase().includes(filter.toLowerCase());
+    if (matches)
+      option(i.html ? "frame" : "file-text", i.name, () => attach(i));
+    if (i.html && matches)
+      option("scan", "Pick element in " + i.name, () => {
+        const el = document.getElementById(i.id);
+        exitLive();
+        focusPane(i);
+        inspect(el);
+        el.dataset.pick = "true";
+        toast(
+          intent || refs.length
+            ? "Click an element to add it as context."
+            : "Click an element to edit it with Codex.",
+        );
+      });
+    if (i.state) {
+      const lines = i.text.split("\n");
+      lines.forEach((line, n) => {
+        const h = line.match(/^(#{1,3}) (.+)/);
+        if (
+          !h ||
+          (!matches && !h[2].toLowerCase().includes(filter.toLowerCase()))
+        )
+          return;
+        let end = n + 1;
+        while (
+          end < lines.length &&
+          (lines[end].match(/^(#+) /)?.[1].length || 9) > h[1].length
+        )
+          end++;
+        option("heading-2", h[2] + " · " + i.name, () =>
+          attach(i, {
+            kind: "section",
+            label: h[2].slice(0, 80),
+            line: n + 1,
+            quote: lines.slice(n, end).join("\n").slice(0, 2200),
+          }),
+        );
+      });
+    }
+  }
+  if (!picker.querySelector("button"))
+    picker.insertAdjacentHTML(
+      "beforeend",
+      "<p>No matching designs or documents</p>",
+    );
+  picker.querySelector("button")?.classList.add("current");
+  input.focus();
+}
+function contextKey(e) {
+  const picker = $("#picker");
+  if (!picker || picker.hidden || e.isComposing) return false;
+  const options = [...picker.querySelectorAll("button")];
+  if (e.key === "Escape") {
+    hidePicker();
+    e.stopPropagation();
+    return true;
+  }
+  if (!options.length && e.key === "Enter") {
+    e.preventDefault();
+    hidePicker();
+    return true;
+  }
+  if (!options.length || !["Enter", "ArrowUp", "ArrowDown"].includes(e.key))
+    return false;
+  e.preventDefault();
+  if (e.key === "Enter") options[choice].click();
+  else {
+    options[choice].classList.remove("current");
+    choice =
+      (choice + (e.key === "ArrowUp" ? -1 : 1) + options.length) %
+      options.length;
+    options[choice].classList.add("current");
+    options[choice].scrollIntoView({ block: "nearest" });
+  }
+  return true;
+}
+document.addEventListener("pointerdown", (e) => {
+  if (!e.target.closest("#picker,#prompt,#attach")) hidePicker();
+});
+
+// Only viewport coordinates and document scroll positions are shared.
+// Followers never rebroadcast a leader's movements as their own.
+const peers = new Map();
+let following,
+  sharing,
+  shareTimer,
+  seq = 0,
+  followedItem;
+function startSharing() {
+  $("#surface").addEventListener("scroll", shareSoon, true);
+  $("#surface").addEventListener("beforeinput", stopFollowing, true);
+  $("#followAgent").onclick = () => toggleFollow("agent");
+  sharing = setInterval(() => {
+    for (const [id, peer] of peers)
+      if (Date.now() - peer.seen > 16000) {
+        if (id === following) stopFollowing();
+        peers.delete(id);
+        renderPeers();
+      }
+    sendView();
+  }, 5000);
+  sendView(true);
+}
+function endSharing() {
+  if (sharing && p) sendView(false, true);
+  clearInterval(sharing);
+  sharing = null;
+  clearTimeout(shareTimer);
+  shareTimer = null;
+  following = null;
+  followedItem = null;
+  peers.clear();
+  cancelPan();
+}
+function shareSoon() {
+  if (!sharing || shareTimer || following) return;
+  shareTimer = setTimeout(() => {
+    shareTimer = null;
+    sendView();
+  }, 85);
+}
+function sendView(join = false, leave = false) {
+  if (!p || !sharing || !camera) return;
+  const scrolls = {};
+  for (const doc of document.querySelectorAll("article.doc")) {
+    const sheet = doc.querySelector(".sheet");
+    if (sheet?.scrollTop) scrolls[doc.id] = sheet.scrollTop;
+  }
+  void api("view", {
+    user,
+    session,
+    seq: ++seq,
+    join,
+    leave,
+    following: !!following,
+    ...point(innerWidth / 2, innerHeight / 2),
+    z: camera.z,
+    scrolls,
+  }).catch(() => {});
+}
+function receiveView(data) {
+  if (!sharing || p?.id !== data.id || session === data.session) return;
+  const previous = peers.get(data.session);
+  if (previous && previous.seq >= data.seq) return;
+  if (data.leave) {
+    peers.delete(data.session);
+    if (data.session === following) stopFollowing();
+    renderPeers();
+    return;
+  }
+  peers.set(data.session, { ...data, seen: Date.now() });
+  if (
+    !previous ||
+    previous.user !== data.user ||
+    previous.following !== data.following
+  )
+    renderPeers();
+  if (data.join && !following) shareSoon();
+  if (following === data.session) {
+    if (data.following) return stopFollowing();
+    followView(data, 105);
+  }
+}
+function followView(view, duration) {
+  const z = view.z;
+  fly(
+    { x: innerWidth / 2 - view.x * z, y: innerHeight / 2 - view.y * z, z },
+    undefined,
+    duration,
+  );
+  for (const doc of document.querySelectorAll("article.doc")) {
+    const sheet = doc.querySelector(".sheet");
+    if (sheet) sheet.scrollTop = view.scrolls[doc.id] || 0;
+  }
+}
+function stopFollowing() {
+  if (!following) return;
+  following = null;
+  followedItem = null;
+  cancelPan();
+  if (!p || !$("#peers")) return;
+  syncFollowing(p.items.find((i) => i.progress));
+  renderPeers();
+  shareSoon();
+}
+function toggleFollow(id) {
+  if (following === id) return stopFollowing();
+  if (composing) return;
+  stopFollowing();
+  following = id;
+  if (id !== "agent") followView(peers.get(id), 320);
+  renderPeers();
+  syncFollowing(p.items.find((i) => i.progress));
+  sendView();
+}
+function renderPeers() {
+  const people = $("#peers");
+  people.replaceChildren();
+  for (const [id, peer] of peers) {
+    const b = document.createElement("button");
+    const watching = following === id;
+    b.disabled = peer.following;
+    b.title = watching ? "Stop following " + peer.user : "Follow " + peer.user;
+    b.setAttribute("aria-pressed", String(watching));
+    b.style.setProperty("--peer", colour(id));
+    b.textContent = watching
+      ? "Following " + peer.user + " ×"
+      : peer.user
+          .trim()
+          .split(/\s+/)
+          .slice(0, 2)
+          .map((s) => s[0])
+          .join("")
+          .toUpperCase();
+    b.onclick = () => toggleFollow(id);
+    people.append(b);
+  }
+}
+function syncFollowing(active) {
+  const btn = $("#followAgent");
+  if (!p.busy && following === "agent") {
+    following = null;
+    followedItem = null;
+    shareSoon();
+  }
+  const enabled = following === "agent";
+  btn.hidden = !p.busy;
+  btn.textContent = enabled ? "Stop following" : "Follow Codex";
+  btn.setAttribute("aria-pressed", String(enabled));
+  for (const doc of document.querySelectorAll("article.doc"))
+    doc.rich?.follow(enabled && active?.id === doc.id);
+  if (enabled && active && followedItem !== active.id) {
+    followedItem = active.id;
+    fit([active], true);
+  }
+}
+
+// Selection lives in the parent canvas. Inactive previews stay inert even when
+// the selected element is a link or has its own pointer handlers.
+let group = new Set(),
+  part,
+  probe = 0,
+  pendingPick;
+const labels = {
+  h1: "Heading",
+  h2: "Heading",
+  h3: "Heading",
+  h4: "Heading",
+  p: "Text",
+  li: "List item",
+  div: "Container",
+  section: "Section",
+  span: "Text",
+  a: "Link",
+  img: "Image",
+  svg: "Graphic",
+  button: "Button",
+  input: "Input",
+  blockquote: "Quote",
+  nav: "Navigation",
+  main: "Main",
+};
+function editMode(el, on) {
+  clearPart();
+  if (on) {
+    exitLive();
+    tool("select");
+    selected = el.id;
+    highlight();
+  }
+  el.classList.toggle("editing", on);
+  const toggle = el.querySelector(".switch");
+  toggle.setAttribute("aria-checked", String(on));
+  toggle.title = on ? "Stop editing" : "Edit document";
+  el.rich.setEditing(on);
+}
+function clearHover() {
+  probe++;
+  if ($("#hoverBox")) $("#hoverBox").hidden = true;
+}
+function clearPart() {
+  clearHover();
+  pendingPick = null;
+  part = null;
+  if ($("#partBox")) $("#partBox").hidden = $("#partActions").hidden = true;
+}
+function pickAt(el, e, commit) {
+  if (el.rich) {
+    const block = el.rich.block(e.target);
+    if (!block) return clearHover();
+    return drawHit({ el, ...block }, commit);
+  }
+  const f = el.querySelector("iframe");
+  if (!f) return clearHover();
+  const box = f.getBoundingClientRect(),
+    request = ++probe;
+  if (commit) pendingPick = request;
+  f.contentWindow.postMessage(
+    {
+      action: "probe",
+      request,
+      commit,
+      x: (e.clientX - box.left) / camera.z,
+      y: (e.clientY - box.top) / camera.z,
+    },
+    "*",
+  );
+}
+function receiveHit(e) {
+  const { request, rect, element, selector, x, y, tag } = e.data;
+  const commit = pendingPick != null && request === pendingPick;
+  if ((request !== probe && !commit) || !p || mode !== "select" || space)
+    return;
+  const f = Array.from(
+    document.querySelectorAll(
+      ".pane:not(.live,.inspecting) iframe:not(.stream-frame)",
+    ),
+  ).find((n) => n.contentWindow === e.source);
+  if (!f) return;
+  const el = f.closest("article");
+  if (commit) pendingPick = null;
+  if (
+    !Array.isArray(rect) ||
+    rect.length !== 4 ||
+    !rect.every(Number.isFinite) ||
+    typeof element !== "string" ||
+    typeof selector !== "string"
+  )
+    return clearHover();
+  if (commit && el.id !== selected) return;
+  drawHit(
+    {
+      el,
+      rect,
+      label: labels[tag] || "Element",
+      detail: elementRef({ element, selector, x, y }),
+      selector,
+      element,
+      original: el.item.html,
+    },
+    commit,
+  );
+}
+function drawHit(hit, commit) {
+  if (commit) {
+    part = hit;
+    clearHover();
+    positionPart();
+  } else if (
+    part?.el === hit.el &&
+    (hit.node ? part.node === hit.node : hit.selector === part.selector)
+  )
+    clearHover();
+  else positionHit(hit, $("#hoverBox"));
+}
+function positionHit(hit, box) {
+  const r = hit.el.getBoundingClientRect();
+  const [x, y, w, h] = hit.rect || [0, 0, 0, 0];
+  const target = hit.node?.getBoundingClientRect();
+  const left = Math.max(r.left, target?.left ?? r.left + x * camera.z);
+  const top = Math.max(r.top, target?.top ?? r.top + y * camera.z);
+  const right = Math.min(r.right, target?.right ?? r.left + (x + w) * camera.z);
+  const bottom = Math.min(
+    r.bottom,
+    target?.bottom ?? r.top + (y + h) * camera.z,
+  );
+  box.hidden =
+    right <= left ||
+    bottom <= top ||
+    right < 0 ||
+    left > innerWidth ||
+    bottom < 0 ||
+    top > innerHeight;
+  if (box.hidden) return;
+  box.dataset.label = hit.label;
+  box.classList.toggle("block-label", !!hit.node && left > 95);
+  Object.assign(box.style, {
+    left: left + "px",
+    top: top + "px",
+    width: right - left + "px",
+    height: bottom - top + "px",
+  });
+  return { left, top, right, bottom };
+}
+function positionPart() {
+  if (!part) return;
+  if (
+    !part.el.isConnected ||
+    (part.node && !part.node.isConnected) ||
+    part.el.item.progress
+  )
+    return clearPart();
+  const rect = positionHit(part, $("#partBox")),
+    bar = $("#partActions");
+  bar.hidden = !rect;
+  if (!rect) return;
+  bar.style.left =
+    Math.max(
+      8,
+      Math.min(
+        innerWidth - bar.offsetWidth - 8,
+        (rect.left + rect.right - bar.offsetWidth) / 2,
+      ),
+    ) + "px";
+  const limit = $("#dock").getBoundingClientRect().top - 50;
+  bar.style.top =
+    Math.max(
+      8,
+      Math.min(
+        limit,
+        rect.bottom + 10 < limit ? rect.bottom + 10 : rect.top - 50,
+      ),
+    ) + "px";
+}
+async function deletePart() {
+  if (!part) return;
+  const { el, node, element, selector, original, label, detail } = part;
+  const id = p.id,
+    key = el.id;
+  clearPart();
+  if (el.item.progress) return;
+  function forgetSelection() {
+    if (p?.id !== id) return;
+    const index = refs.findIndex(
+      (ref) =>
+        ref.id === key &&
+        ref.quote === detail.quote &&
+        ref.selector === detail.selector &&
+        ref.line === detail.line,
+    );
+    if (index < 0) return;
+    refs.splice(index, 1);
+    if (index === 0) intent = null;
+    renderContext();
+  }
+  if (node) {
+    if (el.rich.block(node)?.detail.quote !== detail.quote)
+      return toast("This block changed. Select it again.");
+    const restore = el.rich.removeBlock(node);
+    if (restore) {
+      forgetSelection();
+      showUndo({ name: label }, "deleted", 10000, restore);
+    }
+    return;
+  }
+  // Work on an inert copy of the saved source. Never save the injected
+  // inspection bridge or runtime DOM, and never delete a mismatched sibling.
+  const doc = new DOMParser().parseFromString(original, "text/html");
+  let target;
+  try {
+    target = doc.body.querySelector(":scope > " + selector);
+  } catch {}
+  if (!target || resolveAssets(target.outerHTML) !== element) {
+    toast(
+      "This element is generated at runtime. Use Edit with AI to remove it.",
+    );
+    return;
+  }
+  target.remove();
+  const html =
+    (doc.doctype ? "<!doctype html>\n" : "") + doc.documentElement.outerHTML;
+  await api("edit", { id, key, patch: { html }, previous: original });
+  forgetSelection();
+  showUndo({ name: label }, "deleted", 10000, () =>
+    api("edit", { id, key, patch: { html: original }, previous: html }),
+  );
+}

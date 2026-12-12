@@ -20,9 +20,9 @@ Projects are stored in `~/.forma-canvas/studio.sqlite`. Set `STUDIO_DIR` to chan
 ## Try the canvas
 
 - Type a prompt and press Enter to create a project, or choose **New project** for a blank canvas. Shift+Enter adds a line.
-- Drag empty space to pan. Space-drag pans over a pane. Use the zoom buttons or pinch and click the percentage to fit all items.
-- Use **+** on the right toolbar to add a design or document. Choose **Auto**, **Design** or **Document** beside the prompt for Codex output. Drag items to reposition them.
-- Double-click a design or document to smoothly centre and zoom to it. Toggle **Interactive** to use a design on the canvas. Right-click for pane actions, including a separate preview and HTML download. Use **Inspect element** above it to select an element, copy its rendered markup or attach a comment. **View code** shows the full source.
+- Drag on empty canvas to select multiple artefacts. Shift-click to toggle individual items. Drag a selected title to move the group. Pan with the hand tool, Space-drag or the middle mouse button. Use the zoom buttons or pinch and click the percentage to fit all items.
+- Use **+** on the right toolbar to add a design or document. Choose **Auto**, **Design** or **Document** beside the prompt for Codex output. Drag titles to reposition artefacts.
+- Double-click a design or document to smoothly centre and zoom to it. Hover over a design element or document block and click to select it. Use the floating toolbar to edit the selection with AI or delete it with a 10-second undo window. Click the cursor icon to interact with a design or the pencil to edit a document. A purple highlight shows when the mode is active. Right-click for pane actions, including a separate preview and HTML download. Use **Inspect element** in the context menu to select an element, copy its rendered markup or attach a comment. **View code** shows the full source.
 - Codex chooses whether to revise a design or document in place or create a new one. Select the intended target to disambiguate, or ask for a separate variation to keep the original. The request prioritises the selection and then recent artefacts within the source budget (140,000 serialised characters).
 - Set your display name via the initials in the top right. Open the copied link in a second browser profile on the same host to see live cursors and edits. Yjs merges concurrent edits to document bodies. Item positions use the last saved value.
 
@@ -45,21 +45,29 @@ Generation requires a signed-in local Codex subscription and `codex-acp` on PATH
 
 Local prototype for trusted users. The server listens on loopback and has no account authentication. All connected sessions can see and edit all projects and invoke the host's integrations. Keep it private. SQLite stores project content including prompts and generated code. Preview scripts run in sandboxed iframes without same-origin access. Use trusted HTML only. The panes are fixed at 1000 × 660 and designed for inline styles, scripts and embedded assets.
 
+## Giving Codex context
+
+Select a design or document and choose **Edit with AI** to change it in place, or **Variation** to make a separate version. Enter a prompt, or send an empty variation request to let Codex propose an alternative. The first chip identifies the target. An explicit edit or variation fails if Codex chooses the wrong destination.
+
+Use **+** beside the prompt or type **@** to attach up to six references, including document sections. In edit mode, select text in a document to edit it or add it as context. To point at a design element, choose **Pick element** in the context menu above the prompt, then click the element. With an empty prompt context this sets an edit target. With other references already attached it adds a reference. **Inspect element** also offers both actions alongside the code.
+
+Selections are snapshots of up to 2,200 characters of text or 1,800 characters of element markup plus its selector and position. The model still receives the full artefact within the context budget. Review the result, as the selection guides the model without restricting edits to a single line or element.
+
 ## Following a generation
 
-A moving border marks the destination once Codex chooses it. Click the indicator above the prompt to return there. Documents stream directly into the shared editor. Use **Ask Codex** in focused document mode. Design previews render HTML and CSS progressively. Scripts run when generation completes, so JavaScript-drawn content can appear at the end. On a live design, toggle Interactive off to see the static preview during generation.
+A moving border marks the destination once Codex chooses it. Click the indicator above the prompt to return there. Documents stream directly into the shared editor. Choose **Follow Codex** above the prompt to follow the active artefact and scroll with the writing cursor. Following is off by default. Design previews render HTML and CSS progressively. Scripts run when generation completes, so JavaScript-drawn content can appear at the end. On a live design, toggle Interactive off to see the static preview during generation.
 
 Use **Focus pane** to frame a design. Open **Project contents** beside the project name to jump between items.
 
 ## Documents
 
-Choose **New document** from the + menu or right-click empty space. Type directly on the page. Press / for a block menu, or use the formatting toolbar. Links such as `[[Workflow analytics]]` resolve by exact title. Document changes save automatically and the agent receives a Markdown version. **Focus document** opens a larger view of the same editor. Escape or **Back to canvas** restores your previous view.
+Choose **New document** from the + menu or right-click empty space. Click the pencil to type directly on the page. Press / for a block menu, or use the formatting toolbar. Links such as `[[Workflow analytics]]` resolve by exact title. Document changes save automatically and the agent receives a Markdown version. Double-click to frame the document on the canvas. Scroll inside a long document to read, pinch to zoom or use the hand tool to pan away.
 
 Use the comment tool to place an avatar pin, or select text and click **Comment**. Enter and clicking outside post a non-empty comment. Shift+Enter inserts a newline. Escape cancels. Document pins use relative text positions so they follow edits and scrolling.
 
 Deleting an item or resolving a comment removes it immediately. Each action has its own 10-second Undo button in the tab where you made the change. Undo restores the original item and its position. Reloading the tab or restarting the server clears pending undo actions.
 
-Markdown-it renders pipe tables, fenced code, links, horizontal rules, standalone project images and Obsidian-style callouts (for example `> [!TIP] Review the rollout`). Edit table cells, callouts, captions and code directly in place. Insert a table from the toolbar or the slash menu. Tab moves between cells and adds a row at the end. Enter moves down a column. Use the document menu to copy or download Markdown. The underlying text stays in the same collaborative Yjs document. Codex follows the insertion point while writing. Wheel or click in the document to stop following.
+Markdown-it renders pipe tables, fenced code, links, horizontal rules, standalone project images and Obsidian-style callouts (for example `> [!TIP] Review the rollout`). Edit table cells, callouts, captions and code directly in place. Insert a table from the toolbar or the slash menu. Tab moves between cells and adds a row at the end. Enter moves down a column. Use the document menu to copy or download Markdown. The underlying text stays in the same collaborative Yjs document. Click a teammate’s initials to follow their canvas position, zoom and document scrolling. Click again, press Escape or navigate or edit the canvas to stop following.
 
 Ask Codex for an illustrated guide or a specific diagram. It can author up to four SVG illustrations per response, stored with the project (40 assets maximum). In **Project contents**, click an asset to copy its Markdown reference, for example `![Release flow](asset:release-flow)`. Designs can use `<img src="asset:release-flow">`. Downloads embed these images. Assets are displayed as images and the design sandbox still blocks network requests. There is no external photo search or raster image service.
 
