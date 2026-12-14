@@ -58,6 +58,7 @@ const decisions = createDecisionControls({
   project: () => p,
   author: () => user,
   focus: focusDecision,
+  resolve: (comment) => removeItem(comment, "resolved"),
 });
 const notices = document.createElement("section");
 notices.id = "undo-notices";

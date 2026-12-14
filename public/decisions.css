@@ -69,7 +69,37 @@ article header button.decision-pin:hover {
 .decision-form .primary {
   margin: 0;
 }
+.decision-preview {
+  background: #232329f5;
+  border: 1px solid var(--line);
+  padding: 10px 14px;
+  border-radius: 16px;
+  font-size: 14px;
+}
+.decision-preview small {
+  color: #b7aecb;
+}
+.decision-preview div {
+  padding: 4px 0 8px;
+  overflow: auto;
+  max-height: 4em;
+  overflow-wrap: anywhere;
+}
+.decision-preview footer {
+  justify-content: flex-end;
+}
+.decision-preview button {
+  padding: 8px;
+  font-size: 13px;
+}
+.decision-preview button:last-child {
+  background: var(--accent);
+  color: #241a37;
+}
 @media (max-width: 850px) {
+  body:has(.decision-preview) #zoom {
+    bottom: 166px;
+  }
   #decisions::after {
     display: none;
   }

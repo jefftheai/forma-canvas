@@ -554,9 +554,7 @@ async function mutate(b) {
   }
   return save(p);
 }
-const previewId = preview
-  ? await seedDecisionPreview()
-  : null;
+const previewId = preview ? await seedDecisionPreview() : null;
 
 async function seedDecisionPreview() {
   const [, html] = samples.find(([name]) => name === "Workflow analytics");
@@ -566,15 +564,14 @@ async function seedDecisionPreview() {
     text: "Two timeouts, then a success. Is that 33% or 100%?",
     x: 520, y: 205,
   };
-  const { id } = create("Analytics · disposable preview", [
-    pane,
-    question,
-    {
-      id: uid(), kind: "comment", author: "Jo", target: pane.id,
-      text: "Does the duration include time spent waiting between attempts?",
-      x: 830, y: 220,
-    },
-  ]);
+  const duration = {
+    id: uid(), kind: "comment", author: "Jo", target: pane.id,
+    text: "Does the duration include time spent waiting between attempts?",
+    x: 702, y: 210,
+  };
+  const project = create("Workflow analytics", [pane, question, duration]);
+  project.previewComment = duration.id;
+  const { id } = project;
   await mutate({
     action: "recordDecision", id, author: "Morgan",
     statement: "Count each run once in the customer overview.",

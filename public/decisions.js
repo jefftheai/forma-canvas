@@ -1,6 +1,6 @@
 import { mountDecisionStory } from "./decision-story.js";
 
-export function createDecisionControls({ dialog, api, icon, project, author, focus }) {
+export function createDecisionControls({ dialog, api, icon, project, author, focus, resolve }) {
   let story;
   function clear() {
     story?.destroy();
@@ -141,7 +141,31 @@ export function createDecisionControls({ dialog, api, icon, project, author, foc
       chip.textContent = `${ids.length} decision${ids.length === 1 ? "" : "s"}`;
       chip.onclick = () => open(ids.at(-1));
     }
+    if (project().previewComment) preview(pinned);
     if (dialog.open) story?.update(project());
+  }
+  function preview(pinned) {
+    const { items, previewComment } = project();
+    const comment = items.find((i) => i.id === previewComment);
+    const dock = document.getElementById("dock");
+    let panel = dock.querySelector(".decision-preview");
+    if (!panel) {
+      dock.querySelector(".composer").hidden = true;
+      panel = document.createElement("section");
+      panel.className = "decision-preview";
+      panel.innerHTML = `<small>Preview · Changes reset on restart</small>
+        <div></div><footer><button>Read decisions</button><button></button></footer>`;
+      dock.append(panel);
+      panel.querySelector("button").onclick = () => open();
+    }
+    const saved = pinned.has(previewComment);
+    panel.querySelector("div").textContent = comment
+      ? comment.author + ": " + comment.text
+      : saved ? "The comment is gone. Its decision is still here." : "The comment is no longer on the canvas.";
+    const next = panel.querySelector("button:last-child");
+    next.hidden = !comment;
+    next.textContent = saved ? "Resolve comment" : "Record decision";
+    next.onclick = () => saved ? resolve(comment) : fromComment(comment);
   }
   return { open, sync, fromComment };
 }
