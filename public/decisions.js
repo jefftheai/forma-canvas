@@ -25,6 +25,10 @@ export function createDecisionControls({ dialog, api, icon, project, author, foc
       onClose: () => dialog.close(),
       onAdd: () => record(),
       onRetire: (decision) => record(null, decision),
+      onQuestion: (id) => {
+        dialog.close();
+        studio.go("questions", { id });
+      },
       onFocus: (decision) => {
         dialog.close();
         focus(decision);
@@ -63,6 +67,8 @@ export function createDecisionControls({ dialog, api, icon, project, author, foc
       form.querySelector("p").textContent = retiring
         ? "The decision will stay in History. Open comments stay on the canvas."
         : "This saves the decision in the preview only. Nothing goes to Codex.";
+    if (retiring?.questionId)
+      form.querySelector("p").textContent = "Retiring this decision reopens its question. Check any steps linked to it before the next handover. Frozen versions stay unchanged.";
     const submit = form.querySelector("[type=submit]");
     if (comment || retiring) {
       const evidence = form.querySelector(".decision-evidence");

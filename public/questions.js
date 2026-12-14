@@ -152,7 +152,7 @@ export function mountQuestions(root, ctx) {
       creating ? `draft:${creating.commentId}` : current,
       (key) => update(project, key.startsWith("draft:")
         ? { create: true, commentId: key.slice(6) } : { id: key }));
-    const top = box("fq-top", jump);
+    const top = box("fq-top", entries.length > 1 ? jump : box("eyebrow", creating ? "Draft" : "Question"));
     if (!creating || creating.commentId)
       top.append(button("+ New question", () => update(project, { create: true })));
     view.replaceChildren(top, creating ? editor(creating) : question(questions.find((q) => q.id === current)));
@@ -195,7 +195,11 @@ export function mountQuestions(root, ctx) {
           button("Detach comment", () => { d.detached = true; render(); })));
       }
     } else {
-      const pins = items.filter((i) => i.kind === "comment" && i.text?.trim());
+      const taken = new Set([
+        ...questions.map((q) => q.source?.id),
+        ...decisions.filter((d) => !d.retiredAt).map((d) => d.source?.id),
+      ]);
+      const pins = items.filter((i) => i.kind === "comment" && i.text?.trim() && !taken.has(i.id));
       if (pins.length) panel.append(select("Start from a pinned comment",
         [["", "Start from a pinned comment…"], ...pins.map((i) => [i.id, `${i.author || "Comment"} · ${i.text}`])],
         "", (commentId) => update(project, { create: true, commentId })));
@@ -267,7 +271,18 @@ export function mountQuestions(root, ctx) {
     const byline = row(box("fq-status", status(q)), note(`Asked by ${q.author} · ${date.format(q.createdAt)}`));
     if (!agreed) byline.append(button(q.blocking ? "Blocking handover · Unblock" : "Make blocking",
       () => act("setBlocking", { blocking: !q.blocking }), q.blocking ? "fq-blocking" : "quiet"));
-    const panel = box("fq-stack", byline, el("h2", "", q.title), q.source && source(q.source));
+    const panel = box("fq-stack", byline, el("h2", "", q.title));
+    if (q.source) {
+      const pin = q.source;
+      const item = findItem(pin.id) || findItem(pin.artefactId);
+      if (pin.text !== q.title || !item) panel.append(source(pin));
+      else {
+        const name = pin.author && pin.author !== q.author ? ` · ${pin.author}` : "";
+        panel.append(button(`Show on canvas · ${pin.artefactName || "Comment"}${name} ↗`, () => ctx.focus(item.id), "fq-link fq-pin"));
+      }
+    }
+    const challenges = [...(q.challenges ?? [])].reverse();
+    if (!chosen && challenges.length) panel.append(historyEntry(q, challenges.shift()));
     const isRun = q.comparison === "duration";
     const options = box(isRun ? "fq-choices" : "fq-grid");
     q.options.forEach((o, i) => {
@@ -345,12 +360,14 @@ export function mountQuestions(root, ctx) {
         if (agreed || q.options.length >= 6) delete d.option;
         render();
       }, "fq-link")));
-    for (const c of [...(q.challenges ?? [])].reverse()) {
-      const label = q.options.find((o) => o.id === c.optionId)?.label;
-      panel.append(box("fq-history", note(`${c.proposal.author} proposed ${label}`), box("fq-text", c.proposal.reason),
-        note(`Challenged by ${c.author} · ${date.format(c.createdAt)}`), box("fq-text", c.reason)));
-    }
+    for (const challenge of challenges) panel.append(historyEntry(q, challenge));
     return panel;
+  }
+
+  function historyEntry(q, c) {
+    const label = q.options.find((o) => o.id === c.optionId)?.label;
+    return box("fq-history", note(`${c.proposal.author} proposed ${label}`), box("fq-text", c.proposal.reason),
+      note(`Challenged by ${c.author} · ${date.format(c.createdAt)}`), box("fq-text", c.reason));
   }
 
   update(ctx.project(), ctx.initial);

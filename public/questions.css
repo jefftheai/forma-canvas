@@ -15,6 +15,9 @@
   margin-bottom: 22px;
 }
 .fq .fq-top select { flex: 1; text-overflow: ellipsis; }
+.fq .fq-top:has(.eyebrow) { justify-content: space-between; border: 0; padding: 0; margin-bottom: 10px; }
+.fq .fq-top:has(.eyebrow:only-child) { display: none; }
+.fq .fq-stack .fq-pin { margin-top: -14px; justify-self: start; font-size: 13px; }
 .fq .fq-row { flex-wrap: wrap; }
 .fq .fq-stack, .fq .fq-choices, .fq .fq-edit-option, .fq .fq-response, .fq .fq-history {
   display: grid;
@@ -140,5 +143,12 @@
   .fq .fq-run, .fq .fq-grid { grid-template-columns: minmax(0, 1fr); }
   .fq .fq-top { flex-wrap: wrap; }
   .fq .fq-top select { flex-basis: 100%; }
-  .fq .fq-status ~ button { margin-left: 0; }
+  .fq .fq-status ~ button { margin-left: 0; font-size: 13px; padding: 5px 9px; }
+  .fq .fq-stack, .fq .fq-run { gap: 10px; }
+  .fq .fq-number { margin-top: 6px; font-size: 46px; }
+  .fq .fq-timeline { margin-top: 14px; }
+  .fq .fq-metric .fq-note { margin-top: 9px; font-size: 13px; }
+  .fq .fq-option button.fq-pick { padding: 12px; }
+  .fq .fq-top { padding-bottom: 10px; margin-bottom: 12px; }
+  .fq .fq-top button { font-size: 13px; padding: 7px 10px; }
 }

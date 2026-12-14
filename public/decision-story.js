@@ -5,7 +5,7 @@ const retired = (decision) => decision.retiredAt != null;
 
 export function mountDecisionStory(
   root,
-  { project, initialId, onAdd, onFocus, onRetire, onClose },
+  { project, initialId, onAdd, onFocus, onRetire, onClose, onQuestion },
 ) {
   root.innerHTML = `
     <div class="decision-story">
@@ -33,6 +33,7 @@ export function mountDecisionStory(
           <h2 aria-live="polite" aria-atomic="true"></h2>
           <div class="byline"></div>
           <div class="retirement"></div>
+          <button type="button" class="discussion"></button>
           <h3>Why</h3>
           <p></p>
         </div>
@@ -81,11 +82,18 @@ export function mountDecisionStory(
     $(".retire").hidden = history;
     if (focused?.matches(":disabled, [hidden]")) $(".step").focus();
     $(".choice h2").textContent = decision.statement;
-    $(".byline").textContent = `Recorded by ${decision.author} · ${date.format(decision.createdAt)}`;
+    const credit = decision.proposedBy
+      ? `Proposed by ${decision.proposedBy} · Agreed by ${decision.author}`
+      : `Recorded by ${decision.author}`;
+    $(".byline").textContent = `${credit} · ${date.format(decision.createdAt)}`;
+    const discussion = $(".discussion");
+    discussion.hidden = !decision.questionId;
+    discussion.textContent = decision.questionTitle || "";
+    discussion.onclick = () => onQuestion(decision.questionId);
     $(".retirement").hidden = !history;
     if (history) {
       const who = decision.retiredBy ? ` by ${decision.retiredBy}` : "";
-      $(".retirement").textContent = `Retired${who} · ${date.format(decision.retiredAt)} · Not sent to Codex`;
+      $(".retirement").textContent = `Retired${who} · ${date.format(decision.retiredAt)} · Excluded from future requests`;
     }
     $(".choice p").textContent = decision.reason;
     const { source } = decision;

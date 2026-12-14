@@ -8,19 +8,19 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-async function setup(t) {
+async function setup(t, { preview = false } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "forma-test-"));
   let server;
   async function start() {
     server = spawn(
       process.execPath,
-      [fileURLToPath(new URL("server.mjs", import.meta.url))],
-      { env: { ...process.env, PATH: dir, PORT: "0", STUDIO_DIR: dir } },
+      [fileURLToPath(new URL("server.mjs", import.meta.url)), ...(preview ? ["--preview"] : [])],
+      { env: { ...process.env, PATH: dir, PORT: "0", STUDIO_DIR: dir, FORMA_PREVIEW_HOST: "" } },
     );
     const [line] = await once(server.stdout, "data");
     return line.toString().trim().split(" ").at(-1);
@@ -36,7 +36,7 @@ async function setup(t) {
   });
   let url = await start();
   async function post(data, expected = 200) {
-    const response = await fetch(url + "/api", {
+    const response = await fetch(new URL("/api", url), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
@@ -48,7 +48,7 @@ async function setup(t) {
   return {
     post,
     url,
-    events: () => fetch(url + "/events"),
+    events: () => fetch(new URL("/events", url)),
     restart: async () => {
       await stop();
       url = await start();
@@ -316,6 +316,69 @@ test("a question survives Resolve and only its agreed answer enters the frozen h
   assert.equal(retired.questions[0].challenges.length, 1);
   assert.equal(review(retired).blockers.length, 2);
 });
+
+test(
+  "two reviewers can challenge a proposal, agree a different answer and export the frozen brief",
+  { skip: !process.env.CHROMIUM_PATH && "Set CHROMIUM_PATH to run the browser test" },
+  async (t) => {
+    const { chromium } = await import("playwright-core");
+    const { url } = await setup(t, { preview: true });
+    const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+    t.after(() => browser.close());
+    async function reviewer(name, width) {
+      const page = await browser.newPage({ viewport: { width, height: 900 } });
+      page.setDefaultTimeout(5000);
+      await page.addInitScript((name) => {
+        if (self === top) localStorage.userName = name;
+      }, name);
+      await page.goto(url);
+      await page.getByRole("button", { name: "Compare answers" }).click();
+      return page;
+    }
+    const [sam, jo] = await Promise.all([reviewer("Sam", 1340), reviewer("Jo", 390)]);
+    const click = (p, name) => p.getByRole("button", { name, exact: true }).click();
+    await sam.getByLabel("Why choose A?").fill("Measure only the work");
+    await click(sam, "Propose answer");
+    await click(jo, "Challenge");
+    await jo.getByLabel("Why challenge this answer?").fill("What about the queue?");
+    await click(jo, "Send challenge");
+    await sam.locator(".fq-history", { hasText: "What about the queue?" }).waitFor();
+    await click(sam, "Handover");
+    await sam.getByText("Not ready yet").waitFor();
+    await click(sam, "Review question");
+    await sam.locator(".fq-pick", { hasText: "Include retry waits" }).click();
+    assert.equal(await sam.locator(".fq-number").textContent(), "8.24s");
+    await sam.getByLabel("Why choose B?").fill("Show the wait the customer experienced");
+    await click(sam, "Propose answer");
+    await jo.locator(".fq-response", { hasText: "Show the wait" }).waitFor();
+    await click(jo, "Agree and record decision");
+    await sam.locator(".fq-agreed").waitFor();
+    await click(sam, "Plan");
+    await sam.locator(".fp-node", { hasText: "Update the customer overview" }).click();
+    await sam.locator(".fp-editor summary", { hasText: "Decisions" }).click();
+    await sam.getByLabel("Include retry waits in delivery time").check();
+    await click(sam, "Save plan");
+    await sam.getByText("Saved · Revision 2").waitFor();
+    await click(jo, "Handover");
+    await jo.locator(".fh-item", { hasText: "Decisions: D2" }).waitFor();
+    await click(jo, "Review handover");
+    await click(jo, "Confirm crystallisation");
+    const download = jo.waitForEvent("download");
+    await click(jo, "Download JSON");
+    const file = await download;
+    assert.equal(file.suggestedFilename(), "forma-v1.json");
+    const snapshot = JSON.parse(await readFile(await file.path(), "utf8"));
+    const answer = snapshot.decisions[1];
+    assert.equal(answer.proposedBy, "Sam");
+    assert.equal(answer.author, "Jo");
+    assert.equal(answer.statement, "Include retry waits in delivery time");
+    assert.deepEqual(snapshot.steps[2].decisionIds, [answer.id]);
+    assert.deepEqual(snapshot.batches.map((batch) => batch.length), [2, 1, 1]);
+    assert.doesNotMatch(JSON.stringify(snapshot), /Measure only the work|What about the queue/);
+    await click(sam, "Overview");
+    await sam.getByText("Version 1 is current").waitFor();
+  },
+);
 
 test(
   "a plan draft survives a collaborator saving while its tab is hidden",
@@ -894,7 +957,13 @@ test(
     await button.waitFor();
     assert.equal(await page.locator("#refs button").count(), 0);
     const toggle = pane.getByRole("switch", { name: "Interactive mode" });
-    const symbol = () => toggle.locator("use").getAttribute("href");
+    const icon = async (control) => {
+      const href = await control.locator("use").getAttribute("href");
+      const resolved = new URL(href, page.url());
+      assert.equal(resolved.origin, new URL(url).origin);
+      return resolved.pathname + resolved.hash;
+    };
+    const symbol = () => icon(toggle);
     assert.equal(await toggle.textContent(), "");
     assert.equal(await symbol(), "/icons.svg#mouse-pointer-click");
     await toggle.click();
@@ -925,7 +994,7 @@ test(
     await heading.waitFor();
     const pencil = doc.getByRole("switch", { name: "Edit document" });
     assert.equal(await pencil.textContent(), "");
-    const pencilIcon = () => pencil.locator("use").getAttribute("href");
+    const pencilIcon = () => icon(pencil);
     assert.equal(await pencilIcon(), "/icons.svg#pencil");
     await pencil.click();
     assert.equal(await pencil.getAttribute("aria-checked"), "true");
