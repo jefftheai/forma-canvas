@@ -1,5 +1,5 @@
 const icon = (name) =>
-  `<svg aria-hidden="true"><use href="/icons.svg#${name}"/></svg>`;
+  `<svg aria-hidden="true"><use href="./icons.svg#${name}"/></svg>`;
 const date = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium" });
 const retired = (decision) => decision.retiredAt != null;
 

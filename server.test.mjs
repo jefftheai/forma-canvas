@@ -1,6 +1,7 @@
 import { fieldRange } from "./fields.js";
 import { readAnswer } from "./agent.mjs";
 import { decisionContext } from "./decisions.mjs";
+import { review } from "./public/epic.js";
 import { initialise, mergeDocument, documentStream } from "./documents.mjs";
 import * as Y from "yjs";
 import test from "node:test";
@@ -255,6 +256,65 @@ test("manual decisions validate fields and cap active context per project", asyn
   const full = await post(request);
   assert.equal(full.decisions.length, 17);
   assert.equal(decisionContext(full).length, 16);
+});
+
+test("a question survives Resolve and only its agreed answer enters the frozen handover", async (t) => {
+  const { post, restart } = await setup(t);
+  const { id } = await post({ action: "create", name: "Run metrics" });
+  const send = (action, data, status) => post({ action, id, author: "Pat", ...data }, status);
+  const { items: [doc] } = await send("add", {
+    item: { kind: "doc", text: "Customer view", name: "Brief", x: 0, y: 0 },
+  });
+  const { items: [, pin] } = await send("add", {
+    item: { kind: "comment", text: "Waits?", author: "Jo", x: 32, y: 0, target: doc.id },
+  });
+  const { questions: [q] } = await send("createQuestion", {
+    title: "How do we count waits?", blocking: true, commentId: pin.id,
+    expectedText: pin.text, options: [
+      { label: "Omit waits", detail: "Execution time" },
+      { label: "Include waits", detail: "Customer experience", artefactId: doc.id },
+    ],
+  });
+  const key = q.id;
+  const step = { id: "chart", title: "Revise dashboard", detail: "", dependsOn: [], artefactIds: [doc.id], decisionIds: [] };
+  const plan = { revision: 0, intent: "Explain delivery", acceptance: "Show the total", steps: [step] };
+  await send("savePlan", plan);
+  await send("savePlan", plan, 400);
+  const first = await send("proposeAnswer", {
+    key, revision: q.revision, reason: "Billing basis", optionId: q.options[0].id,
+  });
+  assert.deepEqual(decisionContext(first), []);
+  await send("crystallise", { input: review(first).input }, 400);
+  const challenged = await send("challengeAnswer", {
+    key, revision: first.questions[0].revision, reason: "Customers still wait", author: "Jo",
+  });
+  await send("agreeAnswer", { key, revision: first.questions[0].revision }, 400);
+  await send("remove", { key: pin.id });
+  const proposed = await send("proposeAnswer", {
+    key, revision: challenged.questions[0].revision, reason: "Reflect elapsed time", optionId: q.options[1].id,
+  });
+  const approved = await send("agreeAnswer", { key, revision: proposed.questions[0].revision, author: "Jo" });
+  const d = approved.decisions[0];
+  assert.equal(d.source.text, pin.text);
+  assert.equal(d.questionId, key);
+  assert.equal(d.statement, "Include waits");
+  assert.equal(d.proposedBy, "Pat");
+  assert.equal(d.author, "Jo");
+  assert.equal(review(approved).blockers.length, 0);
+  const { input } = review(approved);
+  await send("edit", { key: doc.id, patch: { text: "Revised brief" } });
+  await send("crystallise", { input }, 400);
+  const linked = await send("savePlan", { ...plan, revision: 1, steps: [{ ...step, decisionIds: [d.id] }] });
+  const { snapshots: [frozen] } = await send("crystallise", { input: review(linked).input });
+  assert.equal(frozen.artefacts[0].content, "Revised brief");
+  assert.equal(frozen.decisions[0].reason, "Reflect elapsed time");
+  assert.doesNotMatch(JSON.stringify(frozen), /Billing basis|Customers still wait|Waits\?/);
+  await restart();
+  const retired = await send("retireDecision", { key: d.id });
+  assert.deepEqual(retired.snapshots, [frozen]);
+  assert.equal(review(retired).current, false);
+  assert.equal(retired.questions[0].challenges.length, 1);
+  assert.equal(review(retired).blockers.length, 2);
 });
 
 test("a stale document draft cannot overwrite a collaborator's task change", async (t) => {

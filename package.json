@@ -5,7 +5,7 @@
   "scripts": {
     "start": "node server.mjs",
     "preview": "node server.mjs --preview",
-    "test": "node --test server.test.mjs"
+    "test": "node --test *.test.mjs"
   },
   "dependencies": {
     "esbuild": "0.28.2",

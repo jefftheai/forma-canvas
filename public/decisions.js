@@ -1,6 +1,6 @@
 import { mountDecisionStory } from "./decision-story.js";
 
-export function createDecisionControls({ dialog, api, icon, project, author, focus, resolve }) {
+export function createDecisionControls({ dialog, api, icon, project, author, focus, resolve, studio }) {
   let story;
   function clear() {
     story?.destroy();
@@ -110,6 +110,7 @@ export function createDecisionControls({ dialog, api, icon, project, author, foc
   function fromComment(comment) {
     const saved = active().find((d) => d.source?.id === comment.id);
     if (saved) open(saved.id);
+    else if (project().questions?.some((q) => q.source?.id === comment.id)) studio.fromPin(comment);
     else record(comment);
   }
   function sync() {
@@ -127,8 +128,17 @@ export function createDecisionControls({ dialog, api, icon, project, author, foc
       links.push(id);
       byItem.set(source.artefactId, links);
     }
-    for (const pin of document.querySelectorAll(".comment .decision-pin")) {
-      const saved = pinned.has(pin.closest("article").id);
+    const questions = new Set((project().questions ?? []).map((q) => q.source?.id));
+    for (const pin of document.querySelectorAll("#world .comment .decision-pin")) {
+      const article = pin.closest("article");
+      const saved = pinned.has(article.id);
+      const asked = questions.has(article.id);
+      const question = article.querySelector(".question-pin");
+      article.classList.toggle("has-question", asked && !saved);
+      question.title = asked ? "View question" : "Ask a question";
+      question.setAttribute("aria-label", question.title);
+      question.hidden = saved && !asked;
+      pin.hidden = asked && !saved;
       pin.title = saved ? "View decision" : "Record decision";
       pin.setAttribute("aria-label", pin.title);
       pin.classList.toggle("recorded", saved);
@@ -161,18 +171,26 @@ export function createDecisionControls({ dialog, api, icon, project, author, foc
       panel = document.createElement("section");
       panel.className = "decision-preview";
       panel.innerHTML = `<small>Preview · Changes reset on restart</small>
-        <div></div><footer><button>Read decisions</button><button></button></footer>`;
+        <div></div><footer><button>Project overview</button><button></button></footer>`;
       dock.append(panel);
-      panel.querySelector("button").onclick = () => open();
+      panel.querySelector("button").onclick = () => studio.go();
     }
     const saved = pinned.has(previewComment);
-    panel.querySelector("div").textContent = comment
-      ? comment.author + ": " + comment.text
-      : saved ? "The comment is gone. Its decision is still here." : "The comment is no longer on the canvas.";
+    const q = project().questions?.find((item) => item.source?.id === previewComment);
+    panel.querySelector("div").textContent = saved
+      ? comment ? "Decision recorded. Resolve the original pin when you're ready." : "The reason stays with the decision. Check the plan and prepare the handover."
+      : q ? q.author + ": " + q.title : comment?.text || "Visit the project to see what changed.";
     const next = panel.querySelector("button:last-child");
-    next.hidden = !comment;
-    next.textContent = saved ? "Resolve comment" : "Record decision";
-    next.onclick = () => saved ? resolve(comment) : fromComment(comment);
+    if (saved && comment) {
+      next.textContent = "Resolve comment";
+      next.onclick = () => resolve(comment);
+    } else if (q && !saved) {
+      next.textContent = q.proposal ? "Review proposal" : "Compare answers";
+      next.onclick = () => studio.go("questions", { id: q.id });
+    } else {
+      next.textContent = "Review handover";
+      next.onclick = () => studio.go("handover");
+    }
   }
   return { open, sync, fromComment };
 }

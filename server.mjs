@@ -3,6 +3,7 @@ import { buildSync } from "esbuild";
 import { fileURLToPath } from "node:url";
 import { initialise, mergeDocument, documentStream } from "./documents.mjs";
 import { createServer } from "node:http";
+import { isIPv4 } from "node:net";
 import { readFileSync, mkdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { homedir } from "node:os";
@@ -10,6 +11,8 @@ import { randomUUID as uid } from "node:crypto";
 import { samples } from "./samples.mjs";
 import { design, context } from "./agent.mjs";
 import { decisionContext, recordDecision, retireDecision } from "./decisions.mjs";
+import { mutateQuestion } from "./questions.mjs";
+import { savePlan, crystallise } from "./planning.mjs";
 const editorBundle = buildSync({
   entryPoints: [fileURLToPath(new URL("./rich.js", import.meta.url))],
   bundle: true,
@@ -19,6 +22,9 @@ const editorBundle = buildSync({
   write: false,
 }).outputFiles[0].contents;
 const preview = process.argv.includes("--preview");
+const lan = preview && process.env.FORMA_PREVIEW_HOST;
+if (lan && (!isIPv4(lan) || !/^(10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.)/.test(lan)))
+  throw Error("Use a private IPv4 address for the disposable preview.");
 let port = Number(process.env.PORT || (preview ? 0 : 4681));
 const dir = process.env.STUDIO_DIR || homedir() + "/.forma-canvas";
 if (!preview) mkdirSync(dir, { recursive: true });
@@ -503,10 +509,25 @@ async function mutate(b) {
       break;
     }
     case "rename":
+      if (typeof b.name !== "string" || !b.name.trim()) throw Error("Give the project a name.");
       p.name = b.name;
       break;
     case "generate":
       return begin(p, b);
+    case "createQuestion":
+    case "addOption":
+    case "proposeAnswer":
+    case "challengeAnswer":
+    case "agreeAnswer":
+    case "setBlocking":
+      mutateQuestion(p, b);
+      break;
+    case "savePlan":
+      savePlan(p, b);
+      break;
+    case "crystallise":
+      crystallise(p, b);
+      break;
     case "recordDecision":
       recordDecision(p, b);
       break;
@@ -587,12 +608,59 @@ async function seedDecisionPreview() {
     commentId: question.id, expectedText: question.text,
   });
   await mutate({ action: "remove", id, key: question.id });
+  await mutate({
+    action: "createQuestion", id, author: "Jo", title: duration.text, blocking: true,
+    commentId: duration.id, expectedText: duration.text, comparison: "duration",
+    options: [
+      { label: "Show execution time only", detail: "Sum the time spent executing each attempt, excluding the waits." },
+      { label: "Include retry waits in delivery time", detail: "Count from the first attempt to the final outcome, including waits." },
+    ],
+  });
+  const metric = uid(), history = uid(), dashboard = uid();
+  const decision = project.decisions[0].id;
+  savePlan(project, {
+    revision: 0,
+    intent: "Show customers whether their orders arrived and how long they took, even when a workflow retries.",
+    acceptance: "Two timeouts and a successful retry count as one successful run. History shows all three attempts. The overview labels duration according to the agreed definition.",
+    steps: [
+      {
+        id: metric, title: "Calculate run outcomes",
+        detail: "Group attempts by run ID and calculate the final status and agreed duration.",
+        dependsOn: [], artefactIds: [], decisionIds: [decision],
+      },
+      {
+        id: history, title: "Expose retry history",
+        detail: "Keep timestamps for every attempt and each delay so support can diagnose timeouts.",
+        dependsOn: [], artefactIds: [], decisionIds: [decision],
+      },
+      {
+        id: dashboard, title: "Update the customer overview",
+        detail: "Use the run totals and duration label. Link the summary to the attempt history.",
+        dependsOn: [metric, history], artefactIds: [pane.id], decisionIds: [],
+      },
+      {
+        id: uid(), title: "Verify a recovered run",
+        detail: "Use a run with 1.24 seconds of work and 7 seconds of retry waits. Verify both the headline figures and the detail.",
+        dependsOn: [dashboard], artefactIds: [], decisionIds: [],
+      },
+    ],
+  });
+  save(project);
   return id;
 }
 
 const assets = {
   "/": "text/html",
   "/app.js": "text/javascript",
+  "/epic.js": "text/javascript",
+  "/studio.js": "text/javascript",
+  "/studio.css": "text/css",
+  "/questions.js": "text/javascript",
+  "/questions.css": "text/css",
+  "/plan.js": "text/javascript",
+  "/plan.css": "text/css",
+  "/handover.js": "text/javascript",
+  "/handover.css": "text/css",
   "/decisions.js": "text/javascript",
   "/decision-story.js": "text/javascript",
   "/decisions.css": "text/css",
@@ -604,11 +672,20 @@ const assets = {
 createServer(async (req, res) => {
   try {
     const host = req.headers.host;
-    if (
-      !["localhost:" + port, "127.0.0.1:" + port].includes(host) ||
-      (req.headers.origin && req.headers.origin !== "http://" + host)
-    )
+    if (lan) {
+      const prefix = "/" + previewId;
+      const subnet = lan.slice(0, lan.lastIndexOf(".") + 1);
+      if (host !== lan + ":" + port || !req.socket.remoteAddress.startsWith(subnet) ||
+          !req.url.startsWith(prefix + "/")) return res.writeHead(404).end();
+      if (req.method === "POST" && !req.headers.origin) return res.writeHead(403).end();
+      req.url = req.url.slice(prefix.length);
+      res.setHeader("Referrer-Policy", "same-origin");
+      res.setHeader("Cache-Control", "no-store");
+    } else if (!["localhost:" + port, "127.0.0.1:" + port].includes(host)) {
       throw Error("Local requests only");
+    }
+    if (req.headers.origin && req.headers.origin !== "http://" + host)
+      throw Error("Same-origin requests only");
     res.setHeader("X-Frame-Options", "DENY");
     res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
     if (req.url === "/rich.js") {
@@ -669,8 +746,9 @@ createServer(async (req, res) => {
   } catch (e) {
     res.writeHead(400).end(e.message);
   }
-}).listen(port, "127.0.0.1", function () {
+}).listen(port, lan || "127.0.0.1", function () {
   port = this.address().port;
+  const path = lan ? "/" + previewId : "";
   const hash = previewId ? "/#" + previewId : "";
-  console.log("Studio running at http://localhost:" + port + hash);
+  console.log(`Studio running at http://${lan || "localhost"}:${port}${path}${hash}`);
 });

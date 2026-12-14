@@ -1,5 +1,7 @@
-import { mountDocument, mergeState } from "/rich.js";
-import { createDecisionControls } from "/decisions.js";
+import { mountDocument, mergeState } from "./rich.js";
+import { createDecisionControls } from "./decisions.js";
+import { createStudio } from "./studio.js";
+import { newId, openQuestions } from "./epic.js";
 let composing, layoutFrame;
 const $ = (s) => document.querySelector(s),
   main = $("main"),
@@ -10,12 +12,12 @@ const escape = (s) =>
     .replaceAll("<", "&lt;")
     .replaceAll('"', "&quot;");
 const icon = (n) =>
-  `<svg aria-hidden="true"><use href="/icons.svg#${n}"/></svg>`;
+  `<svg aria-hidden="true"><use href="./icons.svg#${n}"/></svg>`;
 const button = (id, n, label, show = false) =>
   `<button id="${id}" title="${label}" aria-label="${label}">${icon(n)}${show ? label : ""}</button>`;
 const logo = `<a href="#" class="logo"><svg viewBox="0 0 36 36"><path fill="#c6b5ff" d="M1 30 13 6h9L10 30z"/><path fill="#a388fc" d="M13 30 25 6h9L22 30z"/><path fill="#e1d8ff" d="M9 14h21l-4 8H5z"/></svg>Forma</a>`;
 const projects = new Map(),
-  session = crypto.randomUUID();
+  session = newId();
 let user = localStorage.userName || "Guest " + session.slice(0, 4),
   p,
   selected,
@@ -34,7 +36,7 @@ function toast(message) {
   toastTimer = setTimeout(() => ($("#toast").hidden = true), 5500);
 }
 async function api(action, data = {}) {
-  const res = await fetch("/api", {
+  const res = await fetch("./api", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ id: p?.id, action, ...data }),
@@ -51,6 +53,36 @@ async function api(action, data = {}) {
   if (result.id && !projects.has(result.id)) projects.set(result.id, result);
   return result;
 }
+const studio = createStudio({
+  project: () => p,
+  author: () => user,
+  api: async (action, data) => {
+    const before = p;
+    const updated = await api(action, data);
+    if (p === before && updated.id === p.id) {
+      p = updated;
+      projects.set(p.id, p);
+      sync();
+    }
+    return updated;
+  },
+  prepare() {
+    stopFollowing();
+    cancelPan();
+    clearPart();
+    exitLive();
+    $("#menu").hidden = true;
+  },
+  navigate(id) {
+    const item = p.items.find((i) => i.id === id);
+    if (!item) return toast("That item is no longer on the canvas.");
+    if (item.kind === "comment") {
+      focusDecision({ source: { id, anchor: item.anchor, artefactId: item.target?.split(" ")[0] } });
+    } else focusPane(item);
+  },
+  profile: () => $("#avatar").click(),
+  decision: (id) => decisions.open(id),
+});
 const decisions = createDecisionControls({
   dialog,
   api,
@@ -59,6 +91,7 @@ const decisions = createDecisionControls({
   author: () => user,
   focus: focusDecision,
   resolve: (comment) => removeItem(comment, "resolved"),
+  studio,
 });
 const notices = document.createElement("section");
 notices.id = "undo-notices";
@@ -199,6 +232,7 @@ function profile() {
       user = localStorage.userName = name;
       $("#avatar").outerHTML = avatar();
       profile();
+      studio.sync();
       document.querySelectorAll(".doc").forEach((el) => el.rich.changeUser());
     });
 }
@@ -436,7 +470,7 @@ function board() {
   selected = null;
   mode = "select";
   main.innerHTML = `<div id="surface"><div id="world"></div><div id="marquee" hidden></div><div id="hoverBox" class="hit-box" hidden></div><div id="partBox" class="hit-box" hidden></div><div id="partActions" role="toolbar" aria-label="Selection actions" hidden>${button("partAI", "sparkles", "Edit selection with AI")}${button("partDelete", "trash-2", "Delete selection")}</div></div>
-<nav>${logo}<span>/</span><button id="title" title="Rename project"></button>${button("browse", "panel-left", "Project contents")}${button("decisions", "book-open", "Project decisions")}</nav>
+<nav>${logo}<span>/</span><button id="title" title="Rename project"></button>${button("browse", "panel-left", "Project contents")}${button("decisions", "book-open", "Project decisions")}${button("workspace", "workflow", "Project overview")}</nav>
 <div class="people"><div id="peers"></div>${button("share", "link", "Copy project link", true)}${avatar()}</div>
 <aside>${tools.map((t) => button(...t)).join("")}<hr>${button("addItem", "plus", "Add artefact")}</aside>
 <div id="zoom">${button("minus", "minus", "Zoom out")}<button id="fit" title="Fit all"></button>${button("plus", "plus", "Zoom in")}</div>
@@ -461,6 +495,7 @@ function board() {
   );
   $("#browse").onclick = () => contents();
   $("#decisions").onclick = () => decisions.open();
+  $("#workspace").onclick = () => studio.go();
   $("#surface").oncontextmenu = (e) => {
     e.preventDefault();
     openMenu(e.clientX, e.clientY, e.target.closest("article")?.item);
@@ -855,6 +890,7 @@ function highlight() {
     : "Ask Codex to build or change something…";
 }
 function copy(value) {
+  if (!navigator.clipboard) return window.prompt("Copy this", value);
   return navigator.clipboard.writeText(value).then(
     () => toast("Copied to clipboard"),
     () => toast("Clipboard unavailable"),
@@ -867,6 +903,7 @@ function preview(item) {
   dialog.onclose = () => f.remove();
 }
 function focusDecision({ source }) {
+  if (!studio.close()) return;
   const comment = p.items.find((i) => i.id === source?.id);
   const target = p.items.find((i) => i.id === source?.artefactId);
   if (!target && !comment) return toast("The source is no longer on the canvas.");
@@ -993,7 +1030,7 @@ function streamPreview(el, item) {
     f.title = "Design in progress";
     f.inert = true;
     f.setAttribute("sandbox", "allow-scripts");
-    const nonce = crypto.randomUUID();
+    const nonce = newId();
     f.srcdoc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'"><style id="theme"></style><script nonce="${nonce}">(${renderStream.toString()})()<\/script><body></body>`;
     f.onload = () => {
       f.ready = true;
@@ -1161,6 +1198,9 @@ function renderItem(i) {
       ask("Edit", i.text, "Save", (text) => edit(i.id, { text }), true),
     );
     if (i.kind === "comment") {
+      action("workflow", "Ask a question", () =>
+        studio.fromPin(el.item),
+      ).className = "question-pin";
       action("save", "Record decision", () =>
         decisions.fromComment(el.item),
       ).className = "decision-pin";
@@ -1258,7 +1298,11 @@ function sync() {
         n.remove(),
       );
   }
+  const openCount = openQuestions(p).length;
+  if (openCount) $("#workspace").dataset.open = openCount;
+  else delete $("#workspace").dataset.open;
   decisions.sync();
+  studio.sync();
   syncFollowing(active);
   renderContext();
   if ($("#drawer").dataset.contents) renderContents();
@@ -1268,6 +1312,10 @@ function sync() {
   updateProgress();
 }
 function route() {
+  if (!studio.close()) {
+    history.replaceState(null, "", "#" + p.id);
+    return;
+  }
   clearPart();
   group.clear();
   endSharing();
@@ -1284,6 +1332,7 @@ function route() {
 }
 window.onhashchange = route;
 window.onkeydown = (e) => {
+  if (studio.visible()) return;
   if (e.key === "Escape" && following) {
     stopFollowing();
     return;
@@ -1343,7 +1392,7 @@ window.onkeydown = (e) => {
   }
 };
 window.onkeyup = () => (space = false);
-const events = new EventSource("/events");
+const events = new EventSource("./events");
 events.onmessage = (e) => {
   const data = JSON.parse(e.data);
   if (data.all) {
@@ -1364,6 +1413,7 @@ events.onmessage = (e) => {
       item.text = data.text;
       el?.rich?.update(data.update, data.agent === true);
       if (el?.rich) Object.assign(el.item, item);
+      if (p?.id === data.id) studio.sync();
     } else el?.rich?.presence(data.update);
     return;
   }

@@ -191,7 +191,7 @@ export function mountDocument(
   ];
   buttons.forEach(
     (b, k) =>
-      (b.innerHTML = `<svg aria-hidden="true"><use href="/icons.svg#${icons[k]}"/></svg>`),
+      (b.innerHTML = `<svg aria-hidden="true"><use href="./icons.svg#${icons[k]}"/></svg>`),
   );
   const tableButton = makeButton(bar, "Insert table", "", () =>
     blocks.insertTable(),
