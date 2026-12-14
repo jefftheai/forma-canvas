@@ -1,19 +1,12 @@
+import { newId, batchesFor, openQuestions } from "./epic.js";
+
 const empty = { revision: 0, intent: "", acceptance: "", steps: [] };
 const title = (step) => step.title.trim() || "Untitled step";
 const svg = "http://www.w3.org/2000/svg";
 
 function groups(steps) {
-  const done = new Set();
-  const batches = [];
-  while (done.size < steps.length) {
-    const next = steps.filter(
-      (s) => !done.has(s.id) && s.dependsOn.every((id) => done.has(id)),
-    );
-    if (!next.length) break;
-    batches.push(next);
-    for (const step of next) done.add(step.id);
-  }
-  return batches;
+  const byId = new Map(steps.map((s) => [s.id, s]));
+  return batchesFor(steps).map((batch) => batch.map((id) => byId.get(id)));
 }
 
 function sources(project) {
@@ -128,9 +121,7 @@ export function mountPlan(root, ctx) {
     if (!draft.intent.trim()) missing.push("a goal");
     if (!draft.acceptance.trim()) missing.push("acceptance criteria");
     if (!draft.steps.length) missing.push("at least one step");
-    const count = (project.questions ?? []).filter((q) =>
-      q.blocking && !refs.decisionIds.some(([id]) => id === q.decisionId),
-    ).length;
+    const count = openQuestions(project).filter((q) => q.blocking).length;
     const hint = $(".fp-hints");
     hint.hidden = !missing.length && !count;
     hint.querySelector("button").hidden = !count;
@@ -316,7 +307,7 @@ export function mountPlan(root, ctx) {
       ctx.notice(saving ? "Wait for the save to finish." : "A plan can have up to 24 steps.");
       return;
     }
-    const id = crypto.randomUUID();
+    const id = newId();
     draft.steps.push({ id, title: "", detail: "", dependsOn: [], artefactIds: [], decisionIds: [] });
     graph();
     select(id, true);
