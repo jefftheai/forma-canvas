@@ -9,6 +9,7 @@ import { homedir } from "node:os";
 import { randomUUID as uid } from "node:crypto";
 import { samples } from "./samples.mjs";
 import { design, context } from "./agent.mjs";
+import { decisionContext, recordDecision, retireDecision } from "./decisions.mjs";
 const editorBundle = buildSync({
   entryPoints: [fileURLToPath(new URL("./rich.js", import.meta.url))],
   bundle: true,
@@ -307,6 +308,7 @@ async function run(p, draft, snapshots, source, status) {
         selected: source,
         intent: draft.intent,
         references: draft.references,
+        decisions: decisionContext(p),
         artefacts: snapshots.map(({ kind, id, name, text, html }, idx) => ({
           ref: idx + 1,
           id,
@@ -505,6 +507,12 @@ async function mutate(b) {
       break;
     case "generate":
       return begin(p, b);
+    case "recordDecision":
+      recordDecision(p, b);
+      break;
+    case "retireDecision":
+      retireDecision(p, b);
+      break;
     case "remove":
       return removeItem(p, b.key);
     case "restore":

@@ -1,5 +1,6 @@
 import { fieldRange } from "./fields.js";
 import { readAnswer } from "./agent.mjs";
+import { decisionContext } from "./decisions.mjs";
 import { initialise, mergeDocument, documentStream } from "./documents.mjs";
 import * as Y from "yjs";
 import test from "node:test";
@@ -111,6 +112,149 @@ test("moving a pane retains another session's element comment after restart", as
   const { all } = JSON.parse(new TextDecoder().decode(value).slice(6));
   const [, note] = all.find((project) => project.id === id).items;
   assert.deepEqual([note.text, note.x, note.y], ["Change this", 210, 120]);
+});
+
+const decision = {
+  action: "recordDecision",
+  statement: "Use a single column",
+  reason: "The form must fit a phone",
+  author: "Sam",
+};
+
+test("a decision keeps its evidence after a move, resolve, undo and restart", async (t) => {
+  const { post, restart } = await setup(t);
+  const { id } = await post({ action: "create", name: "Layout" });
+  const {
+    items: [pane],
+  } = await post({
+    id,
+    action: "add",
+    item: { kind: "pane", name: "Form", html: "<form></form>", x: 0, y: 0 },
+  });
+  const note = {
+    text: "Two columns wrap badly",
+    author: "Pat",
+    target: pane.id + " <form>",
+    x: 30,
+    y: 40,
+  };
+  const {
+    items: [, comment],
+  } = await post({ id, action: "add", item: { kind: "comment", ...note } });
+  const project = await post({
+    id,
+    ...decision,
+    commentId: comment.id,
+    expectedText: note.text,
+    source: { text: "Forged" },
+  });
+  assert.deepEqual(project.items, [pane, comment]);
+  const [record] = project.decisions;
+  assert.deepEqual(record.source, {
+    id: comment.id,
+    ...note,
+    artefactId: pane.id,
+    artefactName: pane.name,
+  });
+  assert.ok(Number.isSafeInteger(record.createdAt));
+  await post({ id, action: "edit", key: pane.id, patch: { x: 50, y: 50 } });
+  const resolve = { id, action: "remove", key: comment.id };
+  const { undo } = await post(resolve);
+  const restored = await post({ id, action: "restore", undo });
+  assert.equal(restored.items[1].x, 80);
+  assert.deepEqual(restored.decisions, [record]);
+  await post(resolve);
+  await restart();
+  const saved = await post({ id, action: "rename", name: "Review" });
+  assert.equal(saved.items.length, 1);
+  assert.deepEqual(saved.decisions, [record]);
+  assert.deepEqual(decisionContext(saved), [
+    { id: record.id, statement: decision.statement, reason: decision.reason },
+  ]);
+});
+
+test("only one active decision can cite the current comment", async (t) => {
+  const { post, url, restart } = await setup(t);
+  const { id } = await post({ action: "create", name: "Review" });
+  const {
+    items: [comment],
+  } = await post({
+    id,
+    action: "add",
+    item: { kind: "comment", text: "Why?", anchor: "position", x: 1, y: 2 },
+  });
+  const request = { id, ...decision, commentId: comment.id };
+  await post(request, 400);
+  await post({ ...request, expectedText: "Why? " }, 400);
+  const current = { ...request, expectedText: comment.text };
+  const record = async () => {
+    const response = await fetch(url + "/api", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(current),
+    });
+    await response.body.cancel();
+    return response.status;
+  };
+  const statuses = await Promise.all([record(), record()]);
+  assert.deepEqual(statuses.sort(), [200, 400]);
+  const saved = await post({ id, action: "rename", name: "Agreed" });
+  assert.equal(saved.decisions.length, 1);
+  const [first] = saved.decisions;
+  assert.equal(first.source.anchor, "position");
+  const retire = { id, action: "retireDecision", key: first.id, author: " Jo " };
+  await post({ ...retire, author: " " }, 400);
+  const retired = await post(retire);
+  assert.deepEqual(decisionContext(retired), []);
+  assert.equal(retired.decisions[0].retiredBy, "Jo");
+  assert.ok(retired.decisions[0].retiredAt >= first.createdAt);
+  await restart();
+  await post(retire, 400);
+  const next = await post(current);
+  assert.deepEqual(next.decisions[0], retired.decisions[0]);
+  assert.notEqual(next.decisions[1].id, first.id);
+  assert.deepEqual(
+    decisionContext(next).map((d) => d.id),
+    [next.decisions[1].id],
+  );
+  await post({ id, action: "remove", key: comment.id });
+  await post({ ...retire, key: next.decisions[1].id });
+  await post(current, 400);
+});
+
+test("manual decisions validate fields and cap active context per project", async (t) => {
+  const { post } = await setup(t);
+  const original = await post({ action: "create", name: "Review" });
+  assert.deepEqual(decisionContext(original), []);
+  const id = original.id;
+  const request = { id, ...decision };
+  for (const patch of [
+    { statement: " " },
+    { reason: null },
+    { author: 4 },
+    { statement: "x".repeat(201) },
+    { reason: "x".repeat(601) },
+    { author: "x".repeat(81) },
+    { commentId: null },
+    { expectedText: "Missing" },
+  ])
+    await post({ ...request, ...patch }, 400);
+  const project = await post({ ...request, statement: "  Compact  " });
+  assert.equal(project.decisions.length, 1);
+  const [first] = project.decisions;
+  assert.equal(first.statement, "Compact");
+  assert.equal(first.source, undefined);
+  assert.deepEqual(project.items, []);
+  const other = await post({ action: "create", name: "Other" });
+  const retire = { id, action: "retireDecision", key: first.id, author: "Jo" };
+  await post({ ...retire, id: other.id }, 400);
+  for (let n = 1; n < 16; n++)
+    await post({ ...request, statement: `Rule ${n}` });
+  await post(request, 400);
+  await post(retire);
+  const full = await post(request);
+  assert.equal(full.decisions.length, 17);
+  assert.equal(decisionContext(full).length, 16);
 });
 
 test("a stale document draft cannot overwrite a collaborator's task change", async (t) => {
