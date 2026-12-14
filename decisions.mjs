@@ -1,7 +1,6 @@
 import { randomUUID as uid } from "node:crypto";
 
 const limit = 16;
-const questionLimit = 32;
 
 export function required(value, label, max) {
   const text = typeof value === "string" && value.trim();
@@ -51,19 +50,6 @@ function active(p) {
 export function openQuestions(p) {
   const ids = new Set(active(p).map((d) => d.id));
   return (p.questions ?? []).filter((q) => !ids.has(q.decisionId));
-}
-
-export function checkQuestionSpace(p, reopening = false) {
-  const open = openQuestions(p).length;
-  if (open >= questionLimit)
-    throw Error(`Settle a question first. Only ${questionLimit} can be open.`);
-  // When every decision reopens a question, leave room to retire one.
-  if (
-    !reopening &&
-    open === questionLimit - 1 &&
-    active(p).filter((d) => d.questionId).length === limit
-  )
-    throw Error("Retire a decision first to make room for more answers.");
 }
 
 function appendDecision(p, decision) {
@@ -116,7 +102,6 @@ export function retireDecision(p, b) {
   const decision = active(p).find((d) => d.id === b.key);
   if (!decision) throw Error("No active decision found.");
   const question = p.questions?.find((q) => q.decisionId === decision.id);
-  if (question) checkQuestionSpace(p, true);
   decision.retiredBy = required(b.author, "Author", 80);
   decision.retiredAt = Date.now();
   if (question) {

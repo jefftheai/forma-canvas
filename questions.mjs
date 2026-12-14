@@ -1,12 +1,12 @@
 import { randomUUID as uid } from "node:crypto";
 import {
-  checkQuestionSpace,
   openQuestions,
   recordAnswer,
   required,
   snapshot,
 } from "./decisions.mjs";
 
+const questionLimit = 32;
 const optionLimit = 6;
 
 function blocking(value) {
@@ -35,7 +35,8 @@ function option(p, input) {
 }
 
 function createQuestion(p, b, author) {
-  checkQuestionSpace(p);
+  if (openQuestions(p).length >= questionLimit)
+    throw Error(`Settle questions until fewer than ${questionLimit} are open.`);
   if (
     !Array.isArray(b.options) ||
     b.options.length < 2 ||

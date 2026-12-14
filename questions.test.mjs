@@ -173,7 +173,7 @@ test("stale or invalid actions never consume a revision or a pending proposal", 
   rejects(p, request(q, "agreeAnswer"));
 });
 
-test("the open limit counts reopened questions but not settled ones", () => {
+test("retirement can reopen a 33rd question, but creation waits until fewer than 32 are open", () => {
   const p = project();
   for (let i = 0; i < 32; i++) mutateQuestion(p, create);
   rejects(p, create);
@@ -181,15 +181,22 @@ test("the open limit counts reopened questions but not settled ones", () => {
   propose(p, q);
   mutateQuestion(p, request(q, "agreeAnswer"));
   mutateQuestion(p, create);
-  const retire = { key: q.decisionId, author: "Pat" };
-  rejects(p, retire, retireDecision);
+  const revision = q.revision;
+  retireDecision(p, { key: q.decisionId, author: "Pat" });
+  assert.equal(q.revision, revision + 1);
+  assert.equal(q.decisionId, undefined);
+  assert.equal(p.questions.length, 33);
+  rejects(p, create);
   propose(p, other);
   mutateQuestion(p, request(other, "agreeAnswer"));
-  retireDecision(p, retire);
+  rejects(p, create);
+  propose(p, q);
+  mutateQuestion(p, request(q, "agreeAnswer"));
+  mutateQuestion(p, create);
   rejects(p, create);
 });
 
-test("a full decision history leaves room to retire a linked decision", () => {
+test("16 active linked decisions still allow 32 open questions", () => {
   const p = project();
   for (let i = 0; i < 16; i++) {
     mutateQuestion(p, create);
@@ -197,7 +204,7 @@ test("a full decision history leaves room to retire a linked decision", () => {
     propose(p, q);
     mutateQuestion(p, request(q, "agreeAnswer"));
   }
-  for (let i = 0; i < 31; i++) mutateQuestion(p, create);
+  for (let i = 0; i < 32; i++) mutateQuestion(p, create);
   rejects(p, create);
   const [q] = p.questions;
   retireDecision(p, { key: q.decisionId, author: "Pat" });
