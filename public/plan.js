@@ -363,7 +363,10 @@ export function mountPlan(root, ctx) {
       error = e.message || "Could not save your plan. Your edits are still here.";
     } finally {
       saving = panel.inert = false;
-      if (!destroyed) status();
+      if (!destroyed) {
+        status();
+        if (root.hidden) ctx.sync();
+      }
     }
   }
 

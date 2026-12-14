@@ -52,6 +52,11 @@ export function createStudio({ project, author, api, navigate, decision, profile
   function planDirty() {
     return !!tabs.get("plan")?.view.dirty?.();
   }
+  function inspect(saved) {
+    const result = review(saved);
+    if (planDirty()) result.blockers.unshift("Save or discard your plan edits before crystallising.");
+    return result;
+  }
   function close(force = false) {
     if (!dialog.open) return true;
     if (!force && dirty() && !confirm("Discard your unsaved draft and return to the canvas?")) return false;
@@ -98,7 +103,9 @@ export function createStudio({ project, author, api, navigate, decision, profile
       const root = document.createElement("div");
       root.className = "studio-view";
       $(".studio-body").append(root);
-      const view = views[tab](root, { project, author, initial: target, act, go, focus, notice, decision });
+      const view = views[tab](root, {
+        project, author, initial: target, act, go, focus, notice, decision, inspect, sync,
+      });
       tabs.set(tab, { view, root, top: 0 });
     } else tabs.get(tab).view.update(project(), target);
     scroll.scrollTop = target ? 0 : tabs.get(tab).top;
@@ -174,7 +181,7 @@ function mountOverview(root, ctx) {
     }
   }
   function update(p) {
-    const { blockers, batches, current } = review(p);
+    const { blockers, batches, current } = ctx.inspect(p);
     const active = (p.decisions ?? []).filter((d) => !d.retiredAt);
     const questions = openQuestions(p).sort((a, b) => Number(b.blocking) - Number(a.blocking));
     const latest = p.snapshots?.at(-1);

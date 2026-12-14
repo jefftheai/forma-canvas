@@ -1,4 +1,4 @@
-import { review } from "./epic.js";
+import { openQuestions } from "./epic.js";
 
 const date = new Intl.DateTimeFormat("en-GB", {
   dateStyle: "medium",
@@ -73,14 +73,14 @@ function sections(data) {
           .filter(Boolean)
           .join("\n"),
         note: [
-          `Agreed by ${decision.author}`,
+          decision.proposedBy ? `Agreed by ${decision.author}` : `Recorded by ${decision.author}`,
           decision.proposedBy && `Proposed by ${decision.proposedBy}`,
         ]
           .filter(Boolean)
           .join(" · "),
       })),
     ],
-    ["Open questions", openQuestions.map((q) => ({ text: q.title }))],
+    ["Non-blocking questions", openQuestions.map((q) => ({ text: q.title }))],
     [
       "Sources",
       artefacts.map((item, i) => ({
@@ -200,7 +200,7 @@ function counts(data) {
   return [
     count(data.steps, "step"),
     count(data.decisions, "decision"),
-    count(data.openQuestions, "open question"),
+    count(data.openQuestions, "non-blocking question"),
     count(data.artefacts, "source"),
   ].join(" · ");
 }
@@ -238,16 +238,14 @@ function showBlockers(project, blockers, ctx) {
   const list = element("ul");
   for (const message of blockers) list.append(element("li", message));
   const links = element("div", null, "fh-row");
-  links.append(button("Edit plan", () => ctx.go("plan")));
-  for (const q of project.questions ?? []) {
-    const settled = project.decisions?.some(
-      (d) => d.id === q.decisionId && d.retiredAt == null,
-    );
-    if (q.blocking && !settled)
-      links.append(
-        button(`Resolve: ${q.title}`, () => ctx.go("questions", { id: q.id })),
-      );
+  const questions = openQuestions(project).filter((q) => q.blocking);
+  if (questions.length) {
+    const [first] = questions;
+    const label = questions.length > 1 ? "Review first question" : "Review question";
+    links.append(button(label, () => ctx.go("questions", { id: first.id }), "primary"));
   }
+  if (blockers.length > questions.length)
+    links.append(button("Edit plan", () => ctx.go("plan")));
   box.append(list, links);
   return box;
 }
@@ -264,7 +262,7 @@ export function mountHandover(root, ctx) {
   function update(next, target) {
     if (destroyed) return;
     project = next;
-    const result = review(project);
+    const result = ctx.inspect(project);
     snapshots = [...(project.snapshots ?? [])].sort(
       (a, b) => b.version - a.version,
     );
