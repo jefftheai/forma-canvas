@@ -55,7 +55,7 @@ article.comment.has-question .pin { box-shadow: 0 0 0 3px #f4c57f99; }
 .studio h3 { font-size: 17px; }
 .studio p { margin: 0; line-height: 1.5; color: #c5c4d0; }
 .studio label { display: block; padding: 0; border: 0; margin: 0; font-size: 14px; }
-.studio :is(input:not([type=radio],[type=checkbox]), textarea, select) {
+.studio :is(input:where(:not([type=radio],[type=checkbox])), textarea, select) {
   display: block;
   background: #121216;
   border: 1px solid #44444f;
@@ -134,7 +134,7 @@ article.comment.has-question .pin { box-shadow: 0 0 0 3px #f4c57f99; }
   .studio-tabs { order: 4; width: 100%; }
   .studio-tabs button { flex: 1 1 auto; padding: 9px 3px; white-space: nowrap; font-size: 13px; }
   .studio .studio-user { max-width: 28%; }
-  .studio :is(textarea, input, select) { font-size: 16px; }
+  .studio .studio-body :is(textarea, input, select) { font-size: 16px; }
   .brief-layout { grid-template-columns: 1fr; }
   .brief-layout, .brief-column { gap: 14px; }
   .brief-heading { flex-wrap: wrap; gap: 10px; }

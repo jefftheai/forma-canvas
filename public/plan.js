@@ -113,7 +113,7 @@ export function mountPlan(root, ctx) {
     $(".fp-alert").textContent = warning;
     $(".fp-status").textContent = saving ? "Saving..." : changed
       ? "Unsaved draft" : draft.revision ? "Saved · Revision " + draft.revision : "New draft";
-    $(".fp-reset").hidden = !changed;
+    $(".fp-reset").hidden = !changed && !conflict();
     $(".fp-save").disabled = saving || !changed || conflict() || broken !== -1 || untitled !== -1;
     $(".fp-add").disabled = saving || draft.steps.length >= 24;
 

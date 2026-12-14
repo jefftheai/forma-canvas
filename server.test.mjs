@@ -317,6 +317,52 @@ test("a question survives Resolve and only its agreed answer enters the frozen h
   assert.equal(review(retired).blockers.length, 2);
 });
 
+test(
+  "a plan draft survives a collaborator saving while its tab is hidden",
+  { skip: !process.env.CHROMIUM_PATH && "Set CHROMIUM_PATH to run the browser test" },
+  async (t) => {
+    const { chromium } = await import("playwright-core");
+    const { post, url } = await setup(t);
+    const { id } = await post({ action: "create", name: "Team plan" });
+    const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+    t.after(() => browser.close());
+    const [writer, reader] = await Promise.all([1240, 390].map(async (width) => {
+      const page = await browser.newPage({ viewport: { width, height: 844 } });
+      page.setDefaultTimeout(5000);
+      await page.goto(url + "/#" + id);
+      await page.click("#workspace");
+      await page.click("[data-tab=plan]");
+      return page;
+    }));
+    const goal = reader.getByLabel("Goal", { exact: true });
+    await goal.fill("Keep my notes");
+    await reader.click("[data-tab=overview]");
+    await reader.waitForSelector(".studio-unsaved");
+    await writer.getByLabel("Goal", { exact: true }).fill("Show timeouts");
+    await writer.click(".fp-add");
+    await writer.getByLabel("Step title").fill("Measure elapsed time");
+    await writer.click(".fp-save");
+    await reader.locator(".brief h1", { hasText: "Show timeouts" }).waitFor();
+    await reader.click(".studio-unsaved");
+    await reader.getByText(/A newer plan was saved/).waitFor();
+    assert.equal(await goal.inputValue(), "Keep my notes");
+    assert.ok(await reader.locator(".fp-save").isDisabled());
+    await goal.fill("");
+    reader.once("dialog", (dialog) => dialog.accept());
+    await reader.click(".fp-reset");
+    assert.equal(await goal.inputValue(), "Show timeouts");
+    await reader.locator(".fp-node", { hasText: "Measure elapsed time" }).waitFor();
+    await reader.click(".fp-add");
+    await reader.getByLabel("Step title").fill("Display the result");
+    await reader.getByLabel(/1\. Measure elapsed time/).check();
+    await reader.click(".fp-save");
+    await writer.locator(".fp-node", { hasText: "Display the result" }).waitFor();
+    assert.equal(await writer.locator(".fp-column").count(), 2);
+    assert.equal(await writer.locator(".fp-map path").count(), 1);
+    assert.ok(await writer.getByLabel(/would create a cycle/).isDisabled());
+  },
+);
+
 test("a stale document draft cannot overwrite a collaborator's task change", async (t) => {
   const { post } = await setup(t);
   const { id } = await post({ action: "create", name: "Shared brief" });

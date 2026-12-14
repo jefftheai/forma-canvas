@@ -97,7 +97,9 @@
 }
 
 .fp label textarea {
-  height: 94px;
+  field-sizing: content;
+  min-height: 4.5em;
+  max-height: 12em;
   resize: vertical;
 }
 
