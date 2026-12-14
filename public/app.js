@@ -1,4 +1,5 @@
 import { mountDocument, mergeState } from "/rich.js";
+import { createDecisionControls } from "/decisions.js";
 let composing, layoutFrame;
 const $ = (s) => document.querySelector(s),
   main = $("main"),
@@ -50,6 +51,14 @@ async function api(action, data = {}) {
   if (result.id && !projects.has(result.id)) projects.set(result.id, result);
   return result;
 }
+const decisions = createDecisionControls({
+  dialog,
+  api,
+  icon,
+  project: () => p,
+  author: () => user,
+  focus: focusDecision,
+});
 const notices = document.createElement("section");
 notices.id = "undo-notices";
 notices.setAttribute("aria-label", "Recent deletions");
@@ -426,7 +435,7 @@ function board() {
   selected = null;
   mode = "select";
   main.innerHTML = `<div id="surface"><div id="world"></div><div id="marquee" hidden></div><div id="hoverBox" class="hit-box" hidden></div><div id="partBox" class="hit-box" hidden></div><div id="partActions" role="toolbar" aria-label="Selection actions" hidden>${button("partAI", "sparkles", "Edit selection with AI")}${button("partDelete", "trash-2", "Delete selection")}</div></div>
-<nav>${logo}<span>/</span><button id="title" title="Rename project"></button>${button("browse", "panel-left", "Project contents")}</nav>
+<nav>${logo}<span>/</span><button id="title" title="Rename project"></button>${button("browse", "panel-left", "Project contents")}${button("decisions", "book-open", "Project decisions")}</nav>
 <div class="people"><div id="peers"></div>${button("share", "link", "Copy project link", true)}${avatar()}</div>
 <aside>${tools.map((t) => button(...t)).join("")}<hr>${button("addItem", "plus", "Add artefact")}</aside>
 <div id="zoom">${button("minus", "minus", "Zoom out")}<button id="fit" title="Fit all"></button>${button("plus", "plus", "Zoom in")}</div>
@@ -450,6 +459,7 @@ function board() {
     true,
   );
   $("#browse").onclick = () => contents();
+  $("#decisions").onclick = () => decisions.open();
   $("#surface").oncontextmenu = (e) => {
     e.preventDefault();
     openMenu(e.clientX, e.clientY, e.target.closest("article")?.item);
@@ -854,6 +864,20 @@ function preview(item) {
   $(".preview").append(f);
   dialog.onclose = () => f.remove();
 }
+function focusDecision({ source }) {
+  const comment = p.items.find((i) => i.id === source?.id);
+  const target = p.items.find((i) => i.id === source?.artefactId);
+  if (!target && !comment) return toast("The source is no longer on the canvas.");
+  if ($("#drawer").dataset.contents) closeDrawer();
+  const el = target && document.getElementById(target.id);
+  if (el?.rich && source.anchor) {
+    const sheet = el.querySelector(".sheet");
+    const { top } = el.rich.coords(el.rich.resolve(source.anchor));
+    sheet.scrollTop += top - sheet.clientHeight / 2;
+  }
+  focusPane(target || comment);
+  if (comment) document.getElementById(comment.id)?.classList.add("expanded");
+}
 function focusPane(item) {
   if (!item) return;
   stopFollowing();
@@ -1134,8 +1158,12 @@ function renderItem(i) {
     action("pencil", "Edit", () =>
       ask("Edit", i.text, "Save", (text) => edit(i.id, { text }), true),
     );
-    if (i.kind === "comment")
+    if (i.kind === "comment") {
+      action("save", "Record decision", () =>
+        decisions.fromComment(el.item),
+      ).className = "decision-pin";
       action("check", "Resolve", () => removeItem(i, "resolved"));
+    }
   }
   action("trash-2", "Delete", () => removeItem(i));
   return el;
@@ -1228,6 +1256,7 @@ function sync() {
         n.remove(),
       );
   }
+  decisions.sync();
   syncFollowing(active);
   renderContext();
   if ($("#drawer").dataset.contents) renderContents();

@@ -554,6 +554,10 @@ async function mutate(b) {
 const assets = {
   "/": "text/html",
   "/app.js": "text/javascript",
+  "/decisions.js": "text/javascript",
+  "/decision-story.js": "text/javascript",
+  "/decisions.css": "text/css",
+  "/decision-story.css": "text/css",
   "/style.css": "text/css",
   "/icons.svg": "image/svg+xml",
   "/dm.woff2": "font/woff2",

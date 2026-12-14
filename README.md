@@ -53,6 +53,14 @@ Use **+** beside the prompt or type **@** to attach up to six references, includ
 
 Selections are snapshots of up to 2,200 characters of text or 1,800 characters of element markup plus its selector and position. The model still receives the full artefact within the context budget. Review the result, as the selection guides the model without restricting edits to a single line or element.
 
+## Keeping a decision
+
+Open **Project decisions** beside the project name to record a choice and the reason for it. To keep the discussion that prompted it, use **Record decision** on an open comment instead. This saves a copy of the comment with the decision. It does not resolve the pin or imply that everyone agreed.
+
+Active decisions appear in the project walkthrough and on linked artefacts. You can still read the evidence after someone resolves the original comment or deletes the artefact. **Resolve** on its own works as before: it removes the comment without creating a decision.
+
+Forma includes active decisions and their reasons in future Codex requests for this project. The saved source copy is for readers, not part of that decision input. Live notes and comments still go to Codex separately. Retiring a decision keeps its history but removes it from future decision input. It cannot change a request already sent.
+
 ## Following a generation
 
 A moving border marks the destination once Codex chooses it. Click the indicator above the prompt to return there. Documents stream directly into the shared editor. Choose **Follow Codex** above the prompt to follow the active artefact and scroll with the writing cursor. Following is off by default. Design previews render HTML and CSS progressively. Scripts run when generation completes, so JavaScript-drawn content can appear at the end. On a live design, toggle Interactive off to see the static preview during generation.

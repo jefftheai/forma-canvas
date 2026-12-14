@@ -1,0 +1,103 @@
+#decisions {
+  flex: none;
+  color: #d3c5fc;
+  gap: 6px;
+}
+#decisions::after {
+  content: "Decisions";
+}
+#decisions:not([data-count="0"])::after {
+  content: "Decisions · " attr(data-count);
+}
+article header button.decision-chip,
+article header button.decision-pin.recorded {
+  color: #d3c5fc;
+  background: #bca7ff18;
+}
+article header button.decision-chip {
+  font-size: 13px;
+  padding: 4px 9px;
+  border-radius: 16px;
+}
+article header button.decision-chip:hover,
+article header button.decision-pin:hover {
+  background: #bca7ff30;
+}
+.decision-form label {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+  font-size: 14px;
+  font-weight: 550;
+}
+.decision-form textarea {
+  resize: vertical;
+  height: auto;
+  font: 400 16px/1.45 DM, sans-serif;
+  padding: 11px 13px;
+}
+.decision-evidence {
+  background: #bca7ff0e;
+  border-left: 2px solid var(--accent);
+  padding: 10px 14px;
+  border-radius: 0 9px 9px 0;
+  overflow-wrap: anywhere;
+}
+.decision-evidence strong {
+  color: #cebef9;
+  font-size: 12px;
+  font-weight: 500;
+}
+.decision-evidence blockquote {
+  margin: 6px 0 0;
+  white-space: pre-wrap;
+  max-height: 7em;
+  overflow: auto;
+}
+.decision-form p {
+  font-size: 13px;
+  margin: 16px 0;
+}
+.decision-form [role="alert"]:not(:empty) {
+  color: #ffa997;
+  overflow-wrap: anywhere;
+  margin-bottom: 12px;
+}
+.decision-form footer {
+  justify-content: flex-end;
+}
+.decision-form .primary {
+  margin: 0;
+}
+@media (max-width: 850px) {
+  #decisions::after {
+    display: none;
+  }
+  #decisions:not([data-count="0"])::after {
+    display: inline;
+    content: attr(data-count);
+  }
+}
+@media (max-width: 620px) {
+  body:has(#world) main > nav {
+    left: 8px;
+    max-width: calc(100vw - 120px);
+    gap: 0;
+    padding-inline: 5px;
+  }
+  body:has(#world) main > nav > span {
+    display: none;
+  }
+  #title {
+    min-width: 0;
+  }
+  .people {
+    right: 8px;
+  }
+  .people:has(#peers button) {
+    max-width: 46vw;
+  }
+  body:has(#peers button) main > nav {
+    max-width: calc(54vw - 24px);
+  }
+}

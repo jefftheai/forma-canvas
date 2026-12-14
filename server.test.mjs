@@ -512,6 +512,75 @@ test(
 );
 
 test(
+  "a decision stays visible to a second reviewer after its source pin is resolved",
+  {
+    skip:
+      !process.env.CHROMIUM_PATH && "Set CHROMIUM_PATH to run the browser test",
+  },
+  async (t) => {
+    const { chromium } = await import("playwright-core");
+    const { post, url } = await setup(t);
+    const { id } = await post({ action: "create", name: "Workflow analytics" });
+    const {
+      items: [pane],
+    } = await post({
+      action: "add",
+      id,
+      item: { kind: "pane", name: "Report", html: "<p>100%</p>", x: 0, y: 0 },
+    });
+    const quote = "Why not count the two timeouts?";
+    await post({
+      action: "add",
+      id,
+      item: {
+        kind: "comment",
+        text: quote,
+        target: pane.id + " <p>100%</p>",
+        author: "Sam",
+        x: 120,
+        y: 160,
+      },
+    });
+    const browser = await chromium.launch({
+      executablePath: process.env.CHROMIUM_PATH,
+    });
+    t.after(() => browser.close());
+    const [writer, reader] = await Promise.all(
+      [1360, 390].map(async (width) => {
+        const page = await browser.newPage({
+          viewport: { width, height: 900 },
+          reducedMotion: "reduce",
+        });
+        page.setDefaultTimeout(5000);
+        await page.goto(`${url}/#${id}`);
+        await page.waitForSelector(".comment .pin");
+        return page;
+      }),
+    );
+    await writer.click(".comment .pin");
+    await writer.click('.comment [aria-label="Record decision"]');
+    assert.equal(await writer.innerText("dialog blockquote"), quote);
+    const statement = "Count each run once.";
+    const reason = "Customers care whether the order arrived.";
+    await writer.fill('[name="statement"]', statement);
+    await writer.fill('[name="reason"]', reason);
+    await writer.click('.decision-form [type="submit"]');
+    await writer.locator(".decision-dialog").getByText(statement, { exact: true }).first().waitFor();
+    await writer.keyboard.press("Escape");
+    await reader.waitForSelector('.pane .decision-chip');
+    await writer.hover(".comment .pin");
+    await writer.click('.comment [aria-label="Resolve"]');
+    await reader.waitForSelector("article.comment", { state: "detached" });
+    await reader.reload();
+    await reader.click('#decisions[data-count="1"]');
+    const story = reader.locator("dialog[open]");
+    await story.getByText(statement, { exact: true }).first().waitFor();
+    assert.ok((await story.innerText()).includes(reason));
+    assert.equal(await story.evaluate((el) => el.scrollWidth <= el.clientWidth), true);
+  },
+);
+
+test(
   "selection targets inert design elements and document blocks, and empty drags select a group",
   {
     skip:
