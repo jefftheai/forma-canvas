@@ -6,6 +6,7 @@ export function createDecisionControls({ dialog, api, icon, project, author, foc
     story?.destroy();
     story = null;
     dialog.classList.remove("decision-dialog", "decision-form");
+    dialog.removeAttribute("aria-label");
   }
   dialog.addEventListener("close", () => {
     if (!dialog.open) clear();
@@ -14,6 +15,7 @@ export function createDecisionControls({ dialog, api, icon, project, author, foc
   function open(initialId, current = project()) {
     clear();
     dialog.classList.add("decision-dialog");
+    dialog.setAttribute("aria-label", "Decisions");
     const root = document.createElement("div");
     dialog.replaceChildren(root);
     story = mountDecisionStory(root, {
@@ -37,6 +39,7 @@ export function createDecisionControls({ dialog, api, icon, project, author, foc
     const source = comment && { commentId: comment.id, expectedText: comment.text };
     const title = retiring ? "Retire decision" : "Record decision";
     dialog.classList.add("decision-form");
+    dialog.setAttribute("aria-label", title);
     dialog.innerHTML = `
       <header><strong>${title}</strong><button aria-label="Close">${icon("x")}</button></header>
       <form>
@@ -87,7 +90,7 @@ export function createDecisionControls({ dialog, api, icon, project, author, foc
           ...(retiring ? { key: retiring.id } : { ...values, ...source }),
         });
         if (dialog.open && form.isConnected && project()?.id === id)
-          open(retiring ? undefined : result.decisions.at(-1).id, result);
+          open(retiring?.id ?? result.decisions.at(-1).id, result);
       } catch (err) {
         error.textContent = err.message;
         submit.disabled = false;
