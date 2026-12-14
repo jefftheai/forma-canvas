@@ -17,6 +17,12 @@ Open [localhost:4681](http://localhost:4681). The built-in examples, canvas and 
 
 Projects are stored in `~/.forma-canvas/studio.sqlite`. Set `STUDIO_DIR` to change the storage directory or `PORT` to change the local port. Restart the server after changing the editor modules, which are bundled in memory at startup.
 
+## Preview decisions without touching your projects
+
+With dependencies installed, run `npm run preview` and open the URL it prints. The analytics example has a decision linked to a resolved comment and an open question on duration. Open **Decisions** to see why the team counts runs rather than attempts. Try **Record decision** on the remaining pin, then resolve it. A second tab on the same URL sees the change.
+
+This mode uses an in-memory database, disables GitHub and Codex, and discards all edits when the process stops. Use `npm start` for your normal projects.
+
 ## Try the canvas
 
 - Type a prompt and press Enter to create a project, or choose **New project** for a blank canvas. Shift+Enter adds a line.

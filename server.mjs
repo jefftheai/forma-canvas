@@ -17,10 +17,11 @@ const editorBundle = buildSync({
   minify: true,
   write: false,
 }).outputFiles[0].contents;
-let port = Number(process.env.PORT || 4681);
+const preview = process.argv.includes("--preview");
+let port = Number(process.env.PORT || (preview ? 0 : 4681));
 const dir = process.env.STUDIO_DIR || homedir() + "/.forma-canvas";
-mkdirSync(dir, { recursive: true });
-const db = new DatabaseSync(dir + "/studio.sqlite");
+if (!preview) mkdirSync(dir, { recursive: true });
+const db = new DatabaseSync(preview ? ":memory:" : dir + "/studio.sqlite");
 db.exec("CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,data TEXT)");
 const projects = new Map(
   db
@@ -409,6 +410,8 @@ function restoreItem(project, undo) {
   removals.delete(undo);
 }
 async function mutate(b) {
+  if (preview && ["verify", "connect", "generate"].includes(b.action))
+    throw Error("GitHub and Codex are off in the disposable preview.");
   if (b.action === "verify") {
     const { sha } = await context(b.repo);
     return { sha };
@@ -551,6 +554,37 @@ async function mutate(b) {
   }
   return save(p);
 }
+const previewId = preview
+  ? await seedDecisionPreview()
+  : null;
+
+async function seedDecisionPreview() {
+  const [, html] = samples.find(([name]) => name === "Workflow analytics");
+  const pane = { id: uid(), kind: "pane", name: "Run outcomes", html, x: 0, y: 0 };
+  const question = {
+    id: uid(), kind: "comment", author: "Sam", target: pane.id,
+    text: "Two timeouts, then a success. Is that 33% or 100%?",
+    x: 520, y: 205,
+  };
+  const { id } = create("Analytics · disposable preview", [
+    pane,
+    question,
+    {
+      id: uid(), kind: "comment", author: "Jo", target: pane.id,
+      text: "Does the duration include time spent waiting between attempts?",
+      x: 830, y: 220,
+    },
+  ]);
+  await mutate({
+    action: "recordDecision", id, author: "Morgan",
+    statement: "Count each run once in the customer overview.",
+    reason: "Customers want to know whether the order went through. Keep failed attempts visible in run history for people diagnosing timeouts.",
+    commentId: question.id, expectedText: question.text,
+  });
+  await mutate({ action: "remove", id, key: question.id });
+  return id;
+}
+
 const assets = {
   "/": "text/html",
   "/app.js": "text/javascript",
@@ -632,5 +666,6 @@ createServer(async (req, res) => {
   }
 }).listen(port, "127.0.0.1", function () {
   port = this.address().port;
-  console.log("Studio running at http://localhost:" + port);
+  const hash = previewId ? "/#" + previewId : "";
+  console.log("Studio running at http://localhost:" + port + hash);
 });

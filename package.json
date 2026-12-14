@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "start": "node server.mjs",
+    "preview": "node server.mjs --preview",
     "test": "node --test server.test.mjs"
   },
   "dependencies": {
