@@ -640,11 +640,12 @@ function fit(items = p.items, animate = false) {
     (items.some((i) => i.progress) ? 48 : 0) + (refs.length ? 34 : 0);
   const left = innerWidth > 850 ? $("#drawer").offsetWidth : 0;
   const available = innerWidth - left;
+  const sideSpace = p.previewComment && innerWidth <= 620 ? 32 : 144;
   const z = Math.max(
     0.06,
     Math.min(
       animate ? 2 : 1,
-      (available - 144) / w,
+      (available - sideSpace) / w,
       (innerHeight - 250 - reserve) / h,
     ),
   );

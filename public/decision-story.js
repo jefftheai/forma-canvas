@@ -91,7 +91,9 @@ export function mountDecisionStory(
     const { source } = decision;
     $(".origin").hidden = !source;
     if (source) {
-      $(".origin strong").textContent = `Comment from ${source.author}`;
+      $(".origin strong").textContent = source.author
+        ? `Comment from ${source.author}`
+        : "Original comment";
       $("blockquote").textContent = source.text;
       showLocation(source);
     }

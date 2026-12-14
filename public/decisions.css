@@ -109,6 +109,16 @@ article header button.decision-pin:hover {
   }
 }
 @media (max-width: 620px) {
+  body:has(.decision-preview) aside {
+    display: flex;
+    right: auto;
+    left: 50%;
+    top: 72px;
+    transform: translateX(-50%);
+  }
+  body:has(.decision-preview) aside hr {
+    border-left: 1px solid var(--line);
+  }
   body:has(#world) main > nav {
     left: 8px;
     max-width: calc(100vw - 120px);

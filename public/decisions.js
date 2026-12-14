@@ -58,6 +58,10 @@ export function createDecisionControls({ dialog, api, icon, project, author, foc
         <footer><button type="button">Cancel</button><button type="submit" class="primary">${title}</button></footer>
       </form>`;
     const form = dialog.querySelector("form");
+    if (project().previewComment)
+      form.querySelector("p").textContent = retiring
+        ? "The decision will stay in History. Open comments stay on the canvas."
+        : "This saves the decision in the preview only. Nothing goes to Codex.";
     const submit = form.querySelector("[type=submit]");
     if (comment || retiring) {
       const evidence = form.querySelector(".decision-evidence");

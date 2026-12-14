@@ -575,7 +575,7 @@ async function seedDecisionPreview() {
   const duration = {
     id: uid(), kind: "comment", author: "Jo", target: pane.id,
     text: "Does the duration include time spent waiting between attempts?",
-    x: 702, y: 210,
+    x: 736, y: 182,
   };
   const project = create("Workflow analytics", [pane, question, duration]);
   project.previewComment = duration.id;
