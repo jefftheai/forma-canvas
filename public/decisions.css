@@ -14,12 +14,16 @@ article header button.decision-pin.recorded {
   color: #d3c5fc;
   background: #bca7ff18;
 }
-article header button.decision-chip {
+article header button.question-chip {
+  background: #f4c57f1c;
+  color: #f4c57f;
+}
+article header button:is(.question-chip, .decision-chip) {
   font-size: 13px;
   padding: 4px 9px;
   border-radius: 16px;
 }
-article header button.decision-chip:hover,
+article header button:is(.question-chip, .decision-chip):hover,
 article header button.decision-pin:hover {
   background: #bca7ff30;
 }

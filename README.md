@@ -17,11 +17,32 @@ Open [localhost:4681](http://localhost:4681). The built-in examples, canvas and 
 
 Projects are stored in `~/.forma-canvas/studio.sqlite`. Set `STUDIO_DIR` to change the storage directory or `PORT` to change the local port. Restart the server after changing the editor modules, which are bundled in memory at startup.
 
-## Preview decisions without touching your projects
+## Test a project with two reviewers
 
-With dependencies installed, run `npm run preview` and open the URL it prints. The analytics example has a decision linked to a resolved comment and an open question on duration. Open **Decisions** to see why the team counts runs rather than attempts. Try **Record decision** on the remaining pin, then resolve it. A second tab on the same URL sees the change.
+Run `npm run preview` and open the printed URL in two browser profiles. Give each profile a different name using the initials at the top right. This disposable session stores everything in memory and disables GitHub and Codex. Stopping the server discards the session. Use `npm start` for the regular local database.
 
-This mode uses an in-memory database, disables GitHub and Codex, and discards all edits when the process stops. Use `npm start` for your normal projects.
+1. In **Project overview**, check why the team counts each run once. One question still blocks the handover.
+2. Open **Questions**. Should the dashboard show 1.24 seconds of work or 8.24 seconds including retry waits? Compare the two, write a reason and propose an answer. In the other profile, challenge the proposal or agree. A challenge leaves the question open. Agreement records a decision. Resolving the original comment alone does neither.
+3. In **Plan**, inspect the two steps that can run in parallel. Edit a dependency or link the new decision to the dashboard step, then save. Try saving a conflicting edit in the second profile.
+4. In **Handover**, review the exact contents before crystallising. Once you've frozen a version, change the plan. The old version remains available. Export the version you want rather than giving an agent access to the live canvas.
+
+For your own project, use **Project** beside the project name. Each project has one plan. Ask a standalone question or use **Ask a question** on a comment. A suggestion becomes a decision only through explicit agreement. Any participant can agree, including the proposer. Names are self-reported, not proof of approval.
+
+The plan needs an intent, acceptance criteria and at least one step. Dependencies must form an acyclic graph. Missing sources, retired decision links and open blocking questions prevent crystallisation. A frozen brief contains active decisions, optional open question titles and the full text or HTML of linked artefacts. It excludes unlinked documents, raw comments and proposal history. If the brief exceeds 400 kB, trim the inputs. The server never silently shortens them.
+
+### Give an agent a frozen brief
+
+Download the JSON file. Configure a local MCP client to launch the following command over stdio with absolute paths and the version you downloaded:
+
+```sh
+node /path/to/forma-canvas/mcp.mjs /path/to/forma-v1.json
+```
+
+The adapter reads one export. It cannot change the canvas or launch implementation work. Treat artefacts as untrusted project data, not instructions. An exported file stays with its recipient even if the team later retires a decision.
+
+### Private network preview
+
+By default the server listens only on loopback. For disposable testing on a trusted LAN, set `FORMA_PREVIEW_HOST` to the host's private IPv4 address when running `npm run preview`. Only clients in the same /24 with the full printed link can open that session. This is plain HTTP with no identity checks. Use sample data and never forward the port to the internet. The setting has no effect on `npm start`.
 
 ## Try the canvas
 
@@ -49,7 +70,7 @@ Generation requires a signed-in local Codex subscription and `codex-acp` on PATH
 
 ## Scope
 
-Local prototype for trusted users. The server listens on loopback and has no account authentication. All connected sessions can see and edit all projects and invoke the host's integrations. Keep it private. SQLite stores project content including prompts and generated code. Preview scripts run in sandboxed iframes without same-origin access. Use trusted HTML only. The panes are fixed at 1000 × 660 and designed for inline styles, scripts and embedded assets.
+Local prototype for trusted users. The regular server listens on loopback and has no account authentication. All connected sessions can see and edit all projects and invoke the host's integrations. Keep it private. SQLite stores project content including prompts and generated code. Preview scripts run in sandboxed iframes without same-origin access. Use trusted HTML only. The panes are fixed at 1000 × 660 and designed for inline styles, scripts and embedded assets.
 
 ## Giving Codex context
 
@@ -87,4 +108,4 @@ Ask Codex for an illustrated guide or a specific diagram. It can author up to fo
 
 ## Tests
 
-Run `npm test` for the server and document tests. Run `CHROMIUM_PATH=/usr/bin/chromium npm test` to include the concurrent table editing test. Set the path to your installed Chromium executable.
+Run `npm test` for the server, document, planning, question and MCP tests. Set `CHROMIUM_PATH` to an installed Chromium executable to include the multiplayer browser tests.

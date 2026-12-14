@@ -1,4 +1,5 @@
 import { mountDecisionStory } from "./decision-story.js";
+import { openQuestions } from "./epic.js";
 
 export function createDecisionControls({ dialog, api, icon, project, author, focus, resolve, studio }) {
   let story;
@@ -143,23 +144,27 @@ export function createDecisionControls({ dialog, api, icon, project, author, foc
       pin.setAttribute("aria-label", pin.title);
       pin.classList.toggle("recorded", saved);
     }
+    const pending = openQuestions(project());
     for (const bar of document.querySelectorAll("#world .artefact-tools")) {
-      const ids = byItem.get(bar.closest("article").id);
-      let chip = bar.parentElement.querySelector(".decision-chip");
-      if (!ids) {
-        chip?.remove();
-        continue;
-      }
-      if (!chip) {
-        chip = document.createElement("button");
-        chip.className = "decision-chip";
-        bar.before(chip);
-      }
-      chip.textContent = `${ids.length} decision${ids.length === 1 ? "" : "s"}`;
-      chip.onclick = () => open(ids.at(-1));
+      const itemId = bar.closest("article").id;
+      const ids = byItem.get(itemId);
+      const relevant = pending.filter((q) => q.source?.artefactId === itemId);
+      badge(bar, "decision", ids?.length, () => open(ids.at(-1)));
+      badge(bar, "question", relevant.length, () => studio.go("questions", { id: relevant[0].id }));
     }
     if (project().previewComment) preview(pinned);
     if (dialog.open) story?.update(project());
+  }
+  function badge(bar, kind, count, activate) {
+    let chip = bar.parentElement.querySelector(`.${kind}-chip`);
+    if (!count) return chip?.remove();
+    if (!chip) {
+      chip = document.createElement("button");
+      chip.className = kind + "-chip";
+      bar.before(chip);
+    }
+    chip.textContent = `${count} ${kind}${count === 1 ? "" : "s"}`;
+    chip.onclick = activate;
   }
   function preview(pinned) {
     const { items, previewComment } = project();

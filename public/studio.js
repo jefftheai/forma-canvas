@@ -182,7 +182,7 @@ function mountOverview(root, ctx) {
     $("[data-intent]").textContent = p.epic?.intent ? "Edit plan" : "Set the intent";
     $("[data-decide]").textContent = p.decisions?.length ? "All decisions" : "Record decision";
     list("[data-questions]", questions.map((q) => {
-      const proposed = q.options.find((o) => o.id === q.proposal?.optionId);
+      const proposed = q.proposal && q.options.find((o) => o.id === q.proposal.optionId);
       const detail = proposed ? `${q.proposal.author} proposed: ${proposed.label}` : q.options.map((o) => o.label).join("  /  ");
       const state = q.blocking ? "Blocking" : "Optional";
       return row(q.title, detail, () => ctx.go("questions", { id: q.id }), `${state} · ${q.author} · ${proposed ? "Review proposal" : "Compare answers"}`);
